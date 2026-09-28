@@ -55,7 +55,9 @@ export class AntigravityAdapter implements Adapter {
       "gemini-3.8-flash-low": "gemini-3.8-flash-tiered",
       "gemini-3.8-flash-medium": "gemini-3.8-flash-tiered",
       "gemini-3.7-flash": "gemini-3.6-flash-high",
-      "gemini-pro": "gemini-3.1-pro-high",
+      "gemini-pro": "gemini-pro-agent",
+      "gemini-3.1-pro": "gemini-pro-agent",
+      "gemini-3.1-pro-high": "gemini-pro-agent",
       "claude-opus": "claude-opus-4-6-thinking",
       "claude-sonnet": "claude-sonnet-4-6",
     };
