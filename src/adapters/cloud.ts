@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { OpenRouterAuthProvider } from "../auth/providers/openrouter.js";
 import type {
   Adapter,
   ChatCompletionRequest,
@@ -30,7 +31,7 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<void> {
     const model = this.normalizeModel(req.model);
-    const apiKey = config.cloud.openrouterApiKey || process.env.OPENROUTER_API_KEY;
+    const apiKey = OpenRouterAuthProvider.getApiKey();
 
     if (!apiKey) {
       throw new Error(
@@ -85,7 +86,7 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     const model = this.normalizeModel(req.model);
-    const apiKey = config.cloud.openrouterApiKey || process.env.OPENROUTER_API_KEY;
+    const apiKey = OpenRouterAuthProvider.getApiKey();
 
     if (!apiKey) {
       throw new Error(

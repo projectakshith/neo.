@@ -48,25 +48,134 @@ export function createServer(): http.Server {
       return;
     }
 
+    /* GET /v1/auth/providers or /auth/providers */
+    if (req.method === "GET" && (pathname === "/v1/auth/providers" || pathname === "/auth/providers")) {
+      const { authRegistry } = await import("./auth/registry.js");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ providers: authRegistry.getProvidersSummary() }));
+      return;
+    }
+
     /* GET /v1/auth/status or /auth/status */
     if (req.method === "GET" && (pathname === "/v1/auth/status" || pathname === "/auth/status")) {
-      const { TokenManager } = await import("./auth/tokenManager.js");
-      const authInfo = TokenManager.getAuthInfo();
+      const { authRegistry } = await import("./auth/registry.js");
+      const requestedProvider = parsedUrl.searchParams.get("provider");
+      if (requestedProvider) {
+        try {
+          const status = await authRegistry.getStatus(requestedProvider);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(status));
+        } catch (err: unknown) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+        return;
+      }
+
+      const statuses = await authRegistry.getAllStatuses();
+      const agyStatus = statuses.find((s) => s.provider === "antigravity");
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(authInfo));
+      res.end(
+        JSON.stringify({
+          authenticated: agyStatus?.authenticated || false,
+          email: agyStatus?.identity,
+          expiry: agyStatus?.expiry,
+          providers: statuses,
+        })
+      );
       return;
     }
 
     /* POST /v1/auth/login or /auth/login */
-    if ((req.method === "POST" || req.method === "GET") && (pathname === "/v1/auth/login" || pathname === "/auth/login")) {
+    if (
+      (req.method === "POST" || req.method === "GET") &&
+      (pathname === "/v1/auth/login" || pathname === "/auth/login")
+    ) {
+      let body: Record<string, unknown> = {};
+      if (req.method === "POST") {
+        let bodyStr = "";
+        await new Promise<void>((resolve) => {
+          req.on("data", (chunk) => {
+            bodyStr += chunk;
+          });
+          req.on("end", () => {
+            try {
+              body = JSON.parse(bodyStr || "{}");
+            } catch {
+              body = {};
+            }
+            resolve();
+          });
+        });
+      }
+
+      const providerId = (
+        (typeof body.provider === "string" ? body.provider : "") ||
+        parsedUrl.searchParams.get("provider") ||
+        "antigravity"
+      ).toLowerCase();
+
       try {
-        const { TokenManager } = await import("./auth/tokenManager.js");
-        await TokenManager.login();
+        const { authRegistry } = await import("./auth/registry.js");
+        const result = await authRegistry.login(providerId, body);
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ status: "ok", message: "Authenticated successfully" }));
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            provider: providerId,
+            auth: result,
+          })
+        );
       } catch (err: unknown) {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        const message = err instanceof Error ? err.message : String(err);
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: message }));
+      }
+      return;
+    }
+
+    /* POST /v1/auth/logout or /auth/logout */
+    if (
+      req.method === "POST" &&
+      (pathname === "/v1/auth/logout" || pathname === "/auth/logout")
+    ) {
+      let body: Record<string, unknown> = {};
+      let bodyStr = "";
+      await new Promise<void>((resolve) => {
+        req.on("data", (chunk) => {
+          bodyStr += chunk;
+        });
+        req.on("end", () => {
+          try {
+            body = JSON.parse(bodyStr || "{}");
+          } catch {
+            body = {};
+          }
+          resolve();
+        });
+      });
+
+      const providerId = (
+        (typeof body.provider === "string" ? body.provider : "") ||
+        parsedUrl.searchParams.get("provider") ||
+        "antigravity"
+      ).toLowerCase();
+
+      try {
+        const { authRegistry } = await import("./auth/registry.js");
+        await authRegistry.logout(providerId);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            provider: providerId,
+            message: `Logged out from ${providerId}`,
+          })
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: message }));
       }
       return;
     }

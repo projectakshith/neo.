@@ -37,6 +37,45 @@ describe("Neo HTTP Server", () => {
     assert.ok(body.data.length > 0);
   });
 
+  it("responds to GET /v1/auth/providers with provider list", async () => {
+    const res = await fetch(`http://127.0.0.1:${testPort}/v1/auth/providers`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.ok(Array.isArray(body.providers));
+    const ids = body.providers.map((p: any) => p.id);
+    assert.ok(ids.includes("antigravity"));
+    assert.ok(ids.includes("openrouter"));
+    assert.ok(ids.includes("local"));
+  });
+
+  it("responds to GET /v1/auth/status with all provider statuses", async () => {
+    const res = await fetch(`http://127.0.0.1:${testPort}/v1/auth/status`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.ok("authenticated" in body);
+    assert.ok(Array.isArray(body.providers));
+    assert.ok(body.providers.length >= 3);
+  });
+
+  it("responds to GET /v1/auth/status?provider=local with provider-specific status", async () => {
+    const res = await fetch(`http://127.0.0.1:${testPort}/v1/auth/status?provider=local`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.provider, "local");
+    assert.equal(body.authType, "none");
+  });
+
+  it("returns 400 when attempting login with unknown provider", async () => {
+    const res = await fetch(`http://127.0.0.1:${testPort}/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "non-existent" }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as any;
+    assert.ok(body.error.includes("Unknown auth provider"));
+  });
+
   it("returns 404 for unknown routes", async () => {
     const res = await fetch(`http://127.0.0.1:${testPort}/unknown-route`);
     assert.equal(res.status, 404);

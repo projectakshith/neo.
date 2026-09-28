@@ -6,3 +6,8 @@ export * from "./adapters/antigravity.js";
 export * from "./adapters/local.js";
 export * from "./adapters/cloud.js";
 export * from "./auth/tokenManager.js";
+export * from "./auth/types.js";
+export * from "./auth/registry.js";
+export * from "./auth/providers/antigravity.js";
+export * from "./auth/providers/openrouter.js";
+export * from "./auth/providers/local.js";
