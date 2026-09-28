@@ -37,7 +37,7 @@ export const config: NeoConfig = {
     userAgent: "antigravity/0.22.5",
     keychainService: "gemini",
     keychainAccount: "antigravity",
-    clientId: "",
+    clientId: process.env.AGY_CLIENT_ID || "",
     clientSecret: process.env.AGY_CLIENT_SECRET || "",
   },
   local: {
