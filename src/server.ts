@@ -36,8 +36,8 @@ export function createServer(): http.Server {
       return;
     }
 
-    /* GET /v1/models */
-    if (req.method === "GET" && pathname === "/v1/models") {
+    /* GET /v1/models or /models */
+    if (req.method === "GET" && (pathname === "/v1/models" || pathname === "/models")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -48,8 +48,8 @@ export function createServer(): http.Server {
       return;
     }
 
-    /* POST /v1/chat/completions */
-    if (req.method === "POST" && pathname === "/v1/chat/completions") {
+    /* POST /v1/chat/completions or /chat/completions */
+    if (req.method === "POST" && (pathname === "/v1/chat/completions" || pathname === "/chat/completions")) {
       let bodyStr = "";
 
       req.on("data", (chunk) => {
