@@ -1,0 +1,401 @@
+import { randomUUID } from "node:crypto";
+import { config } from "../config.js";
+import { TokenManager } from "../auth/tokenManager.js";
+import type {
+  Adapter,
+  ChatCompletionRequest,
+  ChatMessage,
+  ChatTool,
+} from "./types.js";
+
+interface GooglePart {
+  text?: string;
+  thought?: string | boolean;
+  functionCall?: {
+    name: string;
+    args: Record<string, unknown>;
+  };
+  functionResponse?: {
+    name: string;
+    response: Record<string, unknown>;
+  };
+}
+
+interface GoogleContent {
+  role: "user" | "model";
+  parts: GooglePart[];
+}
+
+export class AntigravityAdapter implements Adapter {
+  public name = "antigravity";
+
+  public supportsModel(model: string): boolean {
+    const m = model.toLowerCase();
+    return (
+      m === "flash" ||
+      m.startsWith("flash-") ||
+      m.startsWith("claude-") ||
+      m.startsWith("gemini-") ||
+      m.startsWith("gpt-oss-") ||
+      m.startsWith("agy/") ||
+      m.startsWith("antigravity/")
+    );
+  }
+
+  private normalizeModel(model: string): string {
+    let clean = model;
+    if (clean.startsWith("agy/")) clean = clean.slice(4);
+    if (clean.startsWith("antigravity/")) clean = clean.slice(12);
+
+    const aliases: Record<string, string> = {
+      "flash": "gemini-3.8-flash-tiered",
+      "gemini-flash": "gemini-3.8-flash-tiered",
+      "gemini-3.8-flash": "gemini-3.8-flash-tiered",
+      "gemini-3.8-flash-high": "gemini-3.8-flash-tiered",
+      "gemini-3.8-flash-low": "gemini-3.8-flash-tiered",
+      "gemini-3.8-flash-medium": "gemini-3.8-flash-tiered",
+      "gemini-3.7-flash": "gemini-3.6-flash-high",
+      "gemini-pro": "gemini-3.1-pro-high",
+      "claude-opus": "claude-opus-4-6-thinking",
+      "claude-sonnet": "claude-sonnet-4-6",
+    };
+
+    return aliases[clean] || clean;
+  }
+
+  public async handleStream(
+    req: ChatCompletionRequest,
+    onChunk: (chunk: string) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const accessToken = await TokenManager.getAccessToken();
+    const model = this.normalizeModel(req.model);
+    const requestId = randomUUID();
+    const promptId = randomUUID();
+    const trajectoryId = randomUUID();
+
+    const { contents, systemInstruction } = this.convertMessages(req.messages);
+
+    const payload: Record<string, unknown> = {
+      project: config.antigravity.projectId,
+      model,
+      requestId,
+      userPromptId: promptId,
+      request: {
+        contents,
+      },
+    };
+
+    const innerRequest = payload.request as Record<string, unknown>;
+
+    if (systemInstruction) {
+      innerRequest.systemInstruction = {
+        parts: [{ text: systemInstruction }],
+      };
+    }
+
+    if (req.tools && req.tools.length > 0) {
+      innerRequest.tools = [
+        {
+          functionDeclarations: req.tools.map((t: ChatTool) => ({
+            name: t.function.name,
+            description: t.function.description || "",
+            parameters: t.function.parameters || { type: "OBJECT", properties: {} },
+          })),
+        },
+      ];
+    }
+
+    const url = `${config.antigravity.endpoint}/v1internal:streamGenerateContent?alt=sse`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        "User-Agent": config.antigravity.userAgent,
+        "X-Aicode-Request-Id": requestId,
+        "X-Aicode-Prompt-Id": promptId,
+        "X-Aicode-Trajectory-Id": trajectoryId,
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Antigravity upstream error (${res.status}): ${errText}`);
+    }
+
+    if (!res.body) {
+      throw new Error("Antigravity upstream returned an empty response stream.");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const completionId = `chatcmpl-${randomUUID()}`;
+    const created = Math.floor(Date.now() / 1000);
+    let toolCallIndex = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr) continue;
+
+          try {
+            const data = JSON.parse(jsonStr);
+            const candidates = data?.response?.candidates || [];
+            if (candidates.length === 0) continue;
+
+            const candidate = candidates[0];
+            const parts: GooglePart[] = candidate?.content?.parts || [];
+            const finishReason = candidate?.finishReason;
+
+            for (const part of parts) {
+              /* Handle reasoning / thinking deltas */
+              if (part.thought) {
+                const thoughtText = typeof part.thought === "string" ? part.thought : part.text || "";
+                if (thoughtText) {
+                  const chunk = {
+                    id: completionId,
+                    object: "chat.completion.chunk",
+                    created,
+                    model,
+                    choices: [
+                      {
+                        index: 0,
+                        delta: { reasoning_content: thoughtText },
+                        finish_reason: null,
+                      },
+                    ],
+                  };
+                  onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+                }
+              }
+
+              /* Handle regular content text */
+              if (part.text && !part.thought) {
+                const chunk = {
+                  id: completionId,
+                  object: "chat.completion.chunk",
+                  created,
+                  model,
+                  choices: [
+                    {
+                      index: 0,
+                      delta: { content: part.text },
+                      finish_reason: null,
+                    },
+                  ],
+                };
+                onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+              }
+
+              /* Handle function / tool calls */
+              if (part.functionCall) {
+                const call = part.functionCall;
+                const chunk = {
+                  id: completionId,
+                  object: "chat.completion.chunk",
+                  created,
+                  model,
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: toolCallIndex++,
+                            id: `call_${randomUUID().slice(0, 8)}`,
+                            type: "function",
+                            function: {
+                              name: call.name,
+                              arguments: JSON.stringify(call.args || {}),
+                            },
+                          },
+                        ],
+                      },
+                      finish_reason: null,
+                    },
+                  ],
+                };
+                onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+              }
+            }
+
+            if (finishReason) {
+              const mappedReason = finishReason === "STOP" ? "stop" : finishReason.toLowerCase();
+              const chunk = {
+                id: completionId,
+                object: "chat.completion.chunk",
+                created,
+                model,
+                choices: [
+                  {
+                    index: 0,
+                    delta: {},
+                    finish_reason: mappedReason,
+                  },
+                ],
+              };
+              onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+            }
+          } catch {
+            /* Ignore non-JSON malformed lines */
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    /* Send [DONE] termination marker */
+    onChunk("data: [DONE]\n\n");
+  }
+
+  public async handleUnary(
+    req: ChatCompletionRequest,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown>> {
+    let fullContent = "";
+    let reasoningContent = "";
+    const toolCalls: Array<{
+      id: string;
+      type: "function";
+      function: { name: string; arguments: string };
+    }> = [];
+
+    await this.handleStream(
+      req,
+      (chunk: string) => {
+        if (!chunk.startsWith("data:")) return;
+        const jsonStr = chunk.slice(5).trim();
+        if (jsonStr === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const delta = parsed.choices?.[0]?.delta;
+          if (delta?.content) fullContent += delta.content;
+          if (delta?.reasoning_content) reasoningContent += delta.reasoning_content;
+          if (delta?.tool_calls) {
+            for (const tc of delta.tool_calls) {
+              toolCalls.push({
+                id: tc.id || `call_${randomUUID().slice(0, 8)}`,
+                type: "function",
+                function: {
+                  name: tc.function?.name || "",
+                  arguments: tc.function?.arguments || "{}",
+                },
+              });
+            }
+          }
+        } catch {
+          /* Ignore parse error */
+        }
+      },
+      signal
+    );
+
+    return {
+      id: `chatcmpl-${randomUUID()}`,
+      object: "chat.completion",
+      created: Math.floor(Date.now() / 1000),
+      model: req.model,
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: fullContent || null,
+            reasoning_content: reasoningContent || undefined,
+            tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+          },
+          finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop",
+        },
+      ],
+    };
+  }
+
+  private convertMessages(messages: ChatMessage[]): {
+    contents: GoogleContent[];
+    systemInstruction?: string;
+  } {
+    const contents: GoogleContent[] = [];
+    let systemInstruction = "";
+
+    for (const msg of messages) {
+      if (msg.role === "system") {
+        systemInstruction += (systemInstruction ? "\n" : "") + (msg.content || "");
+        continue;
+      }
+
+      if (msg.role === "user") {
+        contents.push({
+          role: "user",
+          parts: [{ text: msg.content || "" }],
+        });
+        continue;
+      }
+
+      if (msg.role === "assistant") {
+        const parts: GooglePart[] = [];
+        if (msg.content) {
+          parts.push({ text: msg.content });
+        }
+        if (msg.tool_calls) {
+          for (const tc of msg.tool_calls) {
+            let parsedArgs = {};
+            try {
+              parsedArgs = JSON.parse(tc.function.arguments);
+            } catch {
+              parsedArgs = { raw: tc.function.arguments };
+            }
+            parts.push({
+              functionCall: {
+                name: tc.function.name,
+                args: parsedArgs as Record<string, unknown>,
+              },
+            });
+          }
+        }
+        if (parts.length > 0) {
+          contents.push({ role: "model", parts });
+        }
+        continue;
+      }
+
+      if (msg.role === "tool") {
+        let parsedResult = {};
+        try {
+          parsedResult = JSON.parse(msg.content || "{}");
+        } catch {
+          parsedResult = { output: msg.content || "" };
+        }
+        contents.push({
+          role: "user",
+          parts: [
+            {
+              functionResponse: {
+                name: msg.name || "tool_result",
+                response: parsedResult as Record<string, unknown>,
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    return { contents, systemInstruction };
+  }
+}
