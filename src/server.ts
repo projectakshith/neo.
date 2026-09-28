@@ -1,0 +1,144 @@
+import http from "node:http";
+import pc from "picocolors";
+import { config } from "./config.js";
+import { Router } from "./adapters/router.js";
+import type { ChatCompletionRequest } from "./adapters/types.js";
+
+export function createServer(): http.Server {
+  const router = new Router();
+
+  const server = http.createServer(async (req, res) => {
+    /* Set CORS headers for all requests */
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "*");
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+    const pathname = parsedUrl.pathname;
+
+    /* GET /health */
+    if (req.method === "GET" && (pathname === "/health" || pathname === "/")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          service: "neo",
+          role: "Universal Proxy & Protocol Router",
+          version: "0.1.0",
+        })
+      );
+      return;
+    }
+
+    /* GET /v1/models */
+    if (req.method === "GET" && pathname === "/v1/models") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          object: "list",
+          data: router.getAvailableModels(),
+        })
+      );
+      return;
+    }
+
+    /* POST /v1/chat/completions */
+    if (req.method === "POST" && pathname === "/v1/chat/completions") {
+      let bodyStr = "";
+
+      req.on("data", (chunk) => {
+        bodyStr += chunk;
+      });
+
+      req.on("end", async () => {
+        let requestBody: ChatCompletionRequest;
+        try {
+          requestBody = JSON.parse(bodyStr || "{}");
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: { message: "Invalid JSON request payload.", type: "invalid_request_error" },
+            })
+          );
+          return;
+        }
+
+        const model = requestBody.model || config.defaultModel;
+        requestBody.model = model;
+        const adapter = router.resolveAdapter(model);
+
+        const isStream = requestBody.stream !== false;
+        console.log(
+          `${pc.dim(new Date().toLocaleTimeString())} ${pc.green("POST")} /v1/chat/completions ${pc.cyan(model)} ${pc.dim(`[${adapter.name}]`)} ${isStream ? pc.magenta("stream") : pc.yellow("unary")}`
+        );
+
+        /* Handle client disconnection */
+        const ac = new AbortController();
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            ac.abort();
+          }
+        });
+
+        if (isStream) {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+          });
+
+          try {
+            await adapter.handleStream(
+              requestBody,
+              (chunk) => {
+                if (!res.writableEnded) {
+                  res.write(chunk);
+                }
+              },
+              ac.signal
+            );
+            res.end();
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error(pc.red(`Streaming error [${adapter.name}]:`), message);
+            if (!res.headersSent) {
+              res.writeHead(500, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: { message, type: "upstream_error" } }));
+            } else {
+              res.write(
+                `data: ${JSON.stringify({ error: { message, type: "upstream_error" } })}\n\ndata: [DONE]\n\n`
+              );
+              res.end();
+            }
+          }
+        } else {
+          try {
+            const unaryResponse = await adapter.handleUnary(requestBody, ac.signal);
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(unaryResponse));
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error(pc.red(`Unary error [${adapter.name}]:`), message);
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: { message, type: "upstream_error" } }));
+          }
+        }
+      });
+      return;
+    }
+
+    /* 404 for any other path */
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: `Route not found: ${pathname}` } }));
+  });
+
+  return server;
+}
