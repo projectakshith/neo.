@@ -1,0 +1,39 @@
+{
+  "name": "neo",
+  "version": "0.1.0",
+  "description": "Universal Proxy & Protocol Router for The Matrix Ecosystem",
+  "type": "module",
+  "bin": {
+    "neo": "./bin/neo.ts"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "start": "tsx bin/neo.ts",
+    "dev": "tsx bin/neo.ts",
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "neo",
+    "matrix",
+    "proxy",
+    "router",
+    "ai",
+    "antigravity",
+    "ollama",
+    "openrouter"
+  ],
+  "author": "Akshith Rajesh",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}
