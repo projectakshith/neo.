@@ -38,4 +38,9 @@ describe("TokenManager", () => {
     const parsed = (TokenManager as any).parseTokenPayload(b64);
     assert.equal(parsed.token.access_token, "raw-token-abc");
   });
+
+  it("detects keychain auth status", () => {
+    const hasAuth = TokenManager.hasAuthToken();
+    assert.equal(typeof hasAuth, "boolean");
+  });
 });

@@ -48,6 +48,29 @@ export function createServer(): http.Server {
       return;
     }
 
+    /* GET /v1/auth/status or /auth/status */
+    if (req.method === "GET" && (pathname === "/v1/auth/status" || pathname === "/auth/status")) {
+      const { TokenManager } = await import("./auth/tokenManager.js");
+      const authInfo = TokenManager.getAuthInfo();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(authInfo));
+      return;
+    }
+
+    /* POST /v1/auth/login or /auth/login */
+    if ((req.method === "POST" || req.method === "GET") && (pathname === "/v1/auth/login" || pathname === "/auth/login")) {
+      try {
+        const { TokenManager } = await import("./auth/tokenManager.js");
+        await TokenManager.login();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", message: "Authenticated successfully" }));
+      } catch (err: unknown) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
     /* POST /v1/chat/completions or /chat/completions */
     if (req.method === "POST" && (pathname === "/v1/chat/completions" || pathname === "/chat/completions")) {
       let bodyStr = "";

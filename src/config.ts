@@ -16,6 +16,7 @@ export interface NeoConfig {
     keychainService: string;
     keychainAccount: string;
     clientId: string;
+    clientSecret: string;
   };
   local: {
     baseUrl: string;
@@ -37,6 +38,7 @@ export const config: NeoConfig = {
     keychainService: "gemini",
     keychainAccount: "antigravity",
     clientId: "",
+    clientSecret: process.env.AGY_CLIENT_SECRET || "",
   },
   local: {
     baseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
