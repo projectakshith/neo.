@@ -206,6 +206,38 @@ export function createServer(): http.Server {
         requestBody.model = model;
         const adapter = router.resolveAdapter(model);
 
+        /* Pre-flight check: verify required credentials before starting request */
+        if (adapter.name === "cloud") {
+          const { OpenRouterAuthProvider } = await import("./auth/providers/openrouter.js");
+          const apiKey = OpenRouterAuthProvider.getApiKey();
+          if (!apiKey) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message: "OpenRouter API key is not configured. Run `/login openrouter <api-key>` or set OPENROUTER_API_KEY in .env.",
+                  type: "authentication_error",
+                },
+              })
+            );
+            return;
+          }
+        } else if (adapter.name === "antigravity") {
+          const { TokenManager } = await import("./auth/tokenManager.js");
+          if (!TokenManager.hasAuthToken()) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  message: "Antigravity credentials missing in macOS Keychain. Run `/login antigravity` to authenticate.",
+                  type: "authentication_error",
+                },
+              })
+            );
+            return;
+          }
+        }
+
         const isStream = requestBody.stream !== false;
         console.log(
           `${pc.dim(new Date().toLocaleTimeString())} ${pc.green("POST")} /v1/chat/completions ${pc.cyan(model)} ${pc.dim(`[${adapter.name}]`)} ${isStream ? pc.magenta("stream") : pc.yellow("unary")}`

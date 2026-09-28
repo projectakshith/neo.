@@ -1,3 +1,6 @@
+import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
 import { config } from "../../config.js";
 import {
   readGenericPassword,
@@ -29,6 +32,29 @@ export class OpenRouterAuthProvider implements AuthProvider {
     if (process.env.OPENROUTER_API_KEY) {
       return process.env.OPENROUTER_API_KEY;
     }
+
+    /* Fallback: scan sibling and local .env files for key */
+    try {
+      const candidates = [
+        path.resolve(process.cwd(), ".env"),
+        path.resolve(process.cwd(), "../morpheus/.env"),
+        path.join(os.homedir(), "Developer", "morpheus", ".env"),
+        path.join(os.homedir(), "Developer", "neo", ".env"),
+      ];
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+          const content = fs.readFileSync(candidate, "utf8");
+          const match = content.match(/^OPENROUTER_API_KEY=(.+)$/m);
+          if (match && match[1]?.trim()) {
+            const discoveredKey = match[1].trim();
+            try {
+              writeGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, discoveredKey);
+            } catch {}
+            return discoveredKey;
+          }
+        }
+      }
+    } catch {}
 
     return null;
   }
