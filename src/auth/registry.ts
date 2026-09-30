@@ -1,4 +1,6 @@
 import type { AuthProvider, AuthStatus, LoginOptions } from "./types.js";
+import { CodexAuthProvider } from "./providers/codex.js";
+import { ClaudeAuthProvider } from "./providers/claude.js";
 import { AntigravityAuthProvider } from "./providers/antigravity.js";
 import { OpenRouterAuthProvider } from "./providers/openrouter.js";
 import { LocalAuthProvider } from "./providers/local.js";
@@ -8,6 +10,8 @@ export class AuthRegistry {
 
   constructor() {
     /* Register built-in default providers */
+    this.register(new CodexAuthProvider());
+    this.register(new ClaudeAuthProvider());
     this.register(new AntigravityAuthProvider());
     this.register(new OpenRouterAuthProvider());
     this.register(new LocalAuthProvider());

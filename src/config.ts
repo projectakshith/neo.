@@ -1,9 +1,23 @@
 import dotenv from "dotenv";
 import path from "node:path";
 import os from "node:os";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
-/* Load environment variables from local .env or fallback locations */
-dotenv.config();
+/* Hierarchical .env resolution: cwd -> ~/.neo/.env -> ~/.morpheus/.env -> package root .env */
+const packageRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const candidateEnvPaths = [
+  path.resolve(process.cwd(), ".env"),
+  path.join(os.homedir(), ".neo", ".env"),
+  path.join(os.homedir(), ".morpheus", ".env"),
+  path.join(packageRootDir, ".env"),
+];
+
+for (const envPath of candidateEnvPaths) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath });
+  }
+}
 
 export interface NeoConfig {
   port: number;
@@ -24,6 +38,18 @@ export interface NeoConfig {
   cloud: {
     openrouterBaseUrl: string;
     openrouterApiKey?: string;
+  };
+  codex: {
+    baseUrl: string;
+    authPath: string;
+    defaultModel: string;
+  };
+  claude: {
+    baseUrl: string;
+    tokenUrl: string;
+    clientId: string;
+    keychainService: string;
+    defaultModel: string;
   };
 }
 
@@ -46,5 +72,17 @@ export const config: NeoConfig = {
   cloud: {
     openrouterBaseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
     openrouterApiKey: process.env.OPENROUTER_API_KEY,
+  },
+  codex: {
+    baseUrl: process.env.CODEX_APP_SERVER_CHATGPT_BASE_URL || process.env.CODEX_BASE_URL || "https://chatgpt.com/backend-api",
+    authPath: process.env.CODEX_AUTH_PATH || path.join(os.homedir(), ".codex", "auth.json"),
+    defaultModel: process.env.CODEX_DEFAULT_MODEL || "gpt-6-sol",
+  },
+  claude: {
+    baseUrl: process.env.CLAUDE_BASE_URL || "https://api.anthropic.com",
+    tokenUrl: "https://platform.claude.com/v1/oauth/token",
+    clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+    keychainService: "Claude Code-credentials",
+    defaultModel: process.env.CLAUDE_DEFAULT_MODEL || "claude-sonnet-5",
   },
 };

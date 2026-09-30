@@ -1,5 +1,7 @@
 import type { Adapter } from "./types.js";
 import { AntigravityAdapter } from "./antigravity.js";
+import { CodexAdapter } from "./codex.js";
+import { ClaudeAdapter } from "./claude.js";
 import { LocalAdapter } from "./local.js";
 import { CloudAdapter } from "./cloud.js";
 
@@ -8,6 +10,8 @@ export class Router {
 
   constructor() {
     this.adapters = [
+      new CodexAdapter(),
+      new ClaudeAdapter(),
       new AntigravityAdapter(),
       new LocalAdapter(),
       new CloudAdapter(),
@@ -21,11 +25,24 @@ export class Router {
       }
     }
     /* Fallback default is Antigravity adapter */
-    return this.adapters[0];
+    return this.adapters[2] || this.adapters[0];
   }
 
   public getAvailableModels(): Array<{ id: string; object: string; owned_by: string }> {
     return [
+      /* Claude (Anthropic Pro OAuth direct inference) */
+      { id: "claude/claude-opus-5-5", object: "model", owned_by: "claude" },
+      { id: "claude/claude-sonnet-5", object: "model", owned_by: "claude" },
+      { id: "claude/claude-haiku-4-5", object: "model", owned_by: "claude" },
+      { id: "claude/claude-opus-4-5", object: "model", owned_by: "claude" },
+      { id: "claude/claude-sonnet-4-5", object: "model", owned_by: "claude" },
+
+      /* Codex (ChatGPT Plus / Pro OAuth) */
+      { id: "codex/gpt-6.1-sol", object: "model", owned_by: "codex" },
+      { id: "codex/gpt-6-sol", object: "model", owned_by: "codex" },
+      { id: "codex/gpt-6-luna", object: "model", owned_by: "codex" },
+      { id: "codex/gpt-5.6-sol", object: "model", owned_by: "codex" },
+
       /* Antigravity (Google Code Assist Gateway) */
       { id: "claude-opus-4-6-thinking", object: "model", owned_by: "antigravity" },
       { id: "claude-sonnet-4-6", object: "model", owned_by: "antigravity" },

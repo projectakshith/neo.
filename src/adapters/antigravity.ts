@@ -11,13 +11,17 @@ import type {
 interface GooglePart {
   text?: string;
   thought?: string | boolean;
+  thoughtSignature?: string;
+  thought_signature?: string;
   functionCall?: {
     name: string;
     args: Record<string, unknown>;
+    id?: string;
   };
   functionResponse?: {
     name: string;
     response: Record<string, unknown>;
+    id?: string;
   };
 }
 
@@ -28,6 +32,8 @@ interface GoogleContent {
 
 export class AntigravityAdapter implements Adapter {
   public name = "antigravity";
+  private static thoughtSignatureCache = new Map<string, string>();
+  private static lastThoughtSignature?: string;
 
   public supportsModel(model: string): boolean {
     const m = model.toLowerCase();
@@ -158,6 +164,25 @@ export class AntigravityAdapter implements Adapter {
 
           try {
             const data = JSON.parse(jsonStr);
+
+            /* Emit usageMetadata if provided by Google Cloud Code */
+            const usageMetadata = data?.response?.usageMetadata;
+            if (usageMetadata) {
+              const usageChunk = {
+                id: completionId,
+                object: "chat.completion.chunk",
+                created,
+                model,
+                choices: [],
+                usage: {
+                  prompt_tokens: usageMetadata.promptTokenCount || 0,
+                  completion_tokens: usageMetadata.candidatesTokenCount || 0,
+                  total_tokens: usageMetadata.totalTokenCount || 0,
+                },
+              };
+              onChunk(`data: ${JSON.stringify(usageChunk)}\n\n`);
+            }
+
             const candidates = data?.response?.candidates || [];
             if (candidates.length === 0) continue;
 
@@ -166,6 +191,11 @@ export class AntigravityAdapter implements Adapter {
             const finishReason = candidate?.finishReason;
 
             for (const part of parts) {
+              const sig = (part as any).thoughtSignature || (part as any).thought_signature;
+              if (sig) {
+                AntigravityAdapter.lastThoughtSignature = sig;
+              }
+
               /* Handle reasoning / thinking deltas */
               if (part.thought) {
                 const thoughtText = typeof part.thought === "string" ? part.thought : part.text || "";
@@ -208,6 +238,14 @@ export class AntigravityAdapter implements Adapter {
               /* Handle function / tool calls */
               if (part.functionCall) {
                 const call = part.functionCall;
+                const callId = call.id || `call_${randomUUID().slice(0, 8)}`;
+                const callSig = sig || (part as any).thoughtSignature || (part as any).thought_signature || AntigravityAdapter.lastThoughtSignature;
+                if (callSig) {
+                  AntigravityAdapter.thoughtSignatureCache.set(callId, callSig);
+                  AntigravityAdapter.thoughtSignatureCache.set(call.name, callSig);
+                  AntigravityAdapter.lastThoughtSignature = callSig;
+                }
+
                 const chunk = {
                   id: completionId,
                   object: "chat.completion.chunk",
@@ -220,7 +258,7 @@ export class AntigravityAdapter implements Adapter {
                         tool_calls: [
                           {
                             index: toolCallIndex++,
-                            id: `call_${randomUUID().slice(0, 8)}`,
+                            id: callId,
                             type: "function",
                             function: {
                               name: call.name,
@@ -278,6 +316,7 @@ export class AntigravityAdapter implements Adapter {
       type: "function";
       function: { name: string; arguments: string };
     }> = [];
+    let usage: Record<string, unknown> | undefined;
 
     await this.handleStream(
       req,
@@ -301,6 +340,9 @@ export class AntigravityAdapter implements Adapter {
                 },
               });
             }
+          }
+          if (parsed.usage) {
+            usage = parsed.usage;
           }
         } catch {
           /* Ignore parse error */
@@ -326,6 +368,11 @@ export class AntigravityAdapter implements Adapter {
           finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop",
         },
       ],
+      usage: usage || {
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+      },
     };
   }
 
@@ -363,12 +410,24 @@ export class AntigravityAdapter implements Adapter {
             } catch {
               parsedArgs = { raw: tc.function.arguments };
             }
-            parts.push({
+
+            const sig =
+              AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
+              AntigravityAdapter.thoughtSignatureCache.get(tc.function.name) ||
+              AntigravityAdapter.lastThoughtSignature;
+
+            const partObj: GooglePart = {
               functionCall: {
                 name: tc.function.name,
                 args: parsedArgs as Record<string, unknown>,
+                id: tc.id,
               },
-            });
+            };
+            if (sig) {
+              partObj.thoughtSignature = sig;
+              partObj.thought_signature = sig;
+            }
+            parts.push(partObj);
           }
         }
         if (parts.length > 0) {
@@ -391,6 +450,7 @@ export class AntigravityAdapter implements Adapter {
               functionResponse: {
                 name: msg.name || "tool_result",
                 response: parsedResult as Record<string, unknown>,
+                id: msg.tool_call_id,
               },
             },
           ],
