@@ -31,6 +31,7 @@ export interface ChatCompletionRequest {
   max_tokens?: number;
   tools?: ChatTool[];
   tool_choice?: unknown;
+  prompt_cache_key?: string;
 }
 
 export interface ChatCompletionChunkDelta {
@@ -62,6 +63,10 @@ export interface ChatCompletionChunk {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    reported?: boolean;
+    cached_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+    reasoning_tokens?: number;
   };
 }
 

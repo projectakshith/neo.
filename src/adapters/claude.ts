@@ -144,6 +144,8 @@ export class ClaudeAdapter implements Adapter {
       system: systemBlocks,
       messages,
       tools: tools && tools.length > 0 ? tools : undefined,
+      /* Automatic prefix caching reuses the stable system/tool/history prefix on loop iterations. */
+      cache_control: { type: "ephemeral" },
     };
 
     if (req.temperature !== undefined) {
@@ -208,6 +210,9 @@ export class ClaudeAdapter implements Adapter {
 
     let promptTokens = 0;
     let completionTokens = 0;
+    let cacheReadInputTokens = 0;
+    let cacheCreationInputTokens = 0;
+    let usageReported = false;
     let currentToolCallIndex = 0;
 
     const emitChunk = (delta: Record<string, unknown>, finishReason: string | null = null, usageObj?: Record<string, unknown>) => {
@@ -250,8 +255,13 @@ export class ClaudeAdapter implements Adapter {
 
           if (event.type === "message_start") {
             if (event.message?.usage) {
-              promptTokens = event.message.usage.input_tokens || 0;
+              const usage = event.message.usage;
+              cacheReadInputTokens = usage.cache_read_input_tokens || 0;
+              cacheCreationInputTokens = usage.cache_creation_input_tokens || 0;
+              promptTokens = (usage.input_tokens || 0) + cacheReadInputTokens + cacheCreationInputTokens;
               completionTokens = event.message.usage.output_tokens || 0;
+              usageReported =
+                typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number";
             }
           } else if (event.type === "content_block_start") {
             if (event.content_block?.type === "tool_use") {
@@ -291,6 +301,7 @@ export class ClaudeAdapter implements Adapter {
           } else if (event.type === "message_delta") {
             if (event.usage) {
               completionTokens = (event.usage.output_tokens || completionTokens);
+              usageReported = true;
             }
             if (event.delta?.stop_reason) {
               const stopReason =
@@ -324,6 +335,9 @@ export class ClaudeAdapter implements Adapter {
         prompt_tokens: promptTokens,
         completion_tokens: completionTokens,
         total_tokens: promptTokens + completionTokens,
+        reported: usageReported,
+        cached_input_tokens: cacheReadInputTokens,
+        cache_creation_input_tokens: cacheCreationInputTokens,
       }
     );
 

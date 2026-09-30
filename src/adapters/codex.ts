@@ -130,6 +130,7 @@ export class CodexAdapter implements Adapter {
       reasoning: { effort: "medium", summary: "auto" },
       store: false,
       stream: true,
+      prompt_cache_key: req.prompt_cache_key,
     };
 
     const url = `${config.codex.baseUrl.replace(/\/+$/, "")}/codex/responses`;
@@ -293,7 +294,12 @@ export class CodexAdapter implements Adapter {
                   prompt_tokens: u.input_tokens || 0,
                   completion_tokens: u.output_tokens || 0,
                   total_tokens: u.total_tokens || 0,
+                  reported: typeof u.input_tokens === "number" && typeof u.output_tokens === "number",
+                  cached_input_tokens: u.input_tokens_details?.cached_tokens,
+                  reasoning_tokens: u.output_tokens_details?.reasoning_tokens,
                 };
+              } else {
+                chunk.usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false };
               }
 
               onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
