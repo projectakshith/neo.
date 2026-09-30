@@ -15,7 +15,10 @@ export class CloudAdapter implements Adapter {
       m.startsWith("openrouter/") ||
       m.startsWith("stealth/") ||
       m.includes("deepseek") ||
-      m.includes("meta-llama")
+      m.includes("meta-llama") ||
+      m.includes("nvidia") ||
+      m.includes("nemotron") ||
+      m.includes("mistral")
     );
   }
 
