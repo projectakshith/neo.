@@ -10,6 +10,10 @@ import type {
 
 interface GooglePart {
   text?: string;
+  inlineData?: {
+    mimeType: string;
+    data: string;
+  };
   thought?: string | boolean;
   thoughtSignature?: string;
   thought_signature?: string;
@@ -392,7 +396,7 @@ export class AntigravityAdapter implements Adapter {
       if (msg.role === "user") {
         contents.push({
           role: "user",
-          parts: [{ text: msg.content || "" }],
+          parts: this.toUserParts(msg.content as unknown),
         });
         continue;
       }
@@ -459,5 +463,26 @@ export class AntigravityAdapter implements Adapter {
     }
 
     return { contents, systemInstruction };
+  }
+
+  private toUserParts(content: unknown): GooglePart[] {
+    if (!Array.isArray(content)) {
+      return [{ text: typeof content === "string" ? content : "" }];
+    }
+    const parts: GooglePart[] = [];
+    for (const item of content as Array<Record<string, any>>) {
+      if (item?.type === "text" && typeof item.text === "string") {
+        parts.push({ text: item.text });
+      } else if (item?.type === "image_url") {
+        const url: string = item.image_url?.url ?? "";
+        const match = /^data:([^;]+);base64,(.+)$/s.exec(url);
+        if (match) {
+          parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+        } else if (url) {
+          parts.push({ text: `[image: ${url}]` });
+        }
+      }
+    }
+    return parts.length > 0 ? parts : [{ text: "" }];
   }
 }
