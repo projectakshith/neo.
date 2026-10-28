@@ -4,12 +4,18 @@ import { CodexAdapter } from "./codex.js";
 import { ClaudeAdapter } from "./claude.js";
 import { LocalAdapter } from "./local.js";
 import { CloudAdapter } from "./cloud.js";
+import { GroqAdapter } from "./groq.js";
+import { BazaarLinkAdapter } from "./bazaarlink.js";
+import { OpenCodeAdapter } from "./opencode.js";
 
 export class Router {
   private adapters: Adapter[];
 
   constructor() {
     this.adapters = [
+      new GroqAdapter(),
+      new BazaarLinkAdapter(),
+      new OpenCodeAdapter(),
       new CodexAdapter(),
       new ClaudeAdapter(),
       new AntigravityAdapter(),
@@ -25,14 +31,14 @@ export class Router {
       }
     }
     /* Fallback default is Antigravity adapter */
-    return this.adapters[2] || this.adapters[0];
+    return this.adapters.find((a) => a instanceof AntigravityAdapter) || this.adapters[0];
   }
 
   public getAvailableModels(): Array<{
     id: string;
     name: string;
     description: string;
-    category: "claude" | "codex" | "antigravity" | "local" | "cloud";
+    category: "claude" | "codex" | "antigravity" | "local" | "cloud" | "opencode";
     providerName: string;
     contextLimit: string;
     costTier: string;
@@ -303,7 +309,125 @@ export class Router {
         owned_by: "local",
       },
 
+      /* Groq */
+      {
+        id: "groq/openai/gpt-oss-120b",
+        name: "groq/openai/gpt-oss-120b",
+        description: "gpt-oss 120b (groq)",
+        category: "cloud",
+        providerName: "groq",
+        contextLimit: "131,072 tokens",
+        costTier: "free tier",
+        rateLimit: "groq free tier",
+        badge: "131k · groq",
+        speed: "very fast",
+        object: "model",
+        owned_by: "groq",
+      },
+      {
+        id: "groq/openai/gpt-oss-20b",
+        name: "groq/openai/gpt-oss-20b",
+        description: "gpt-oss 20b (groq)",
+        category: "cloud",
+        providerName: "groq",
+        contextLimit: "131,072 tokens",
+        costTier: "free tier",
+        rateLimit: "groq free tier",
+        badge: "131k · groq",
+        speed: "very fast",
+        object: "model",
+        owned_by: "groq",
+      },
+      {
+        id: "groq/qwen/qwen3.8-27b",
+        name: "groq/qwen/qwen3.8-27b",
+        description: "qwen 3.8 27b (groq)",
+        category: "cloud",
+        providerName: "groq",
+        contextLimit: "131,072 tokens",
+        costTier: "free tier",
+        rateLimit: "groq free tier",
+        badge: "131k · groq",
+        speed: "very fast",
+        object: "model",
+        owned_by: "groq",
+      },
+
+      /* BazaarLink free routes */
+      {
+        id: "bazaarlink/auto:free",
+        name: "bazaarlink/auto:free",
+        description: "automatically route to an available free model",
+        category: "cloud",
+        providerName: "bazaarlink",
+        contextLimit: "varies by routed model",
+        costTier: "free tier",
+        rateLimit: "10 rpm · 60 daily units (published baseline)",
+        badge: "free · auto",
+        speed: "varies",
+        object: "model",
+        owned_by: "bazaarlink",
+      },
+      {
+        id: "bazaarlink/deepseek/deepseek-v4-flash-0731free:free",
+        name: "bazaarlink/deepseek/deepseek-v4-flash-0731free:free",
+        description: "deepseek v4 flash (rate-limited free route)",
+        category: "cloud",
+        providerName: "bazaarlink",
+        contextLimit: "1,000,000 tokens",
+        costTier: "free tier",
+        rateLimit: "10 rpm · 60 daily units (published baseline)",
+        badge: "1m · v4 flash · free",
+        speed: "fast",
+        object: "model",
+        owned_by: "deepseek",
+      },
+      {
+        id: "bazaarlink/qwen/qwen3.7-flash:free",
+        name: "bazaarlink/qwen/qwen3.7-flash:free",
+        description: "qwen 3.7 flash (rate-limited free route)",
+        category: "cloud",
+        providerName: "bazaarlink",
+        contextLimit: "varies by model",
+        costTier: "free tier",
+        rateLimit: "BazaarLink free-tier limits",
+        badge: "qwen 3.7 · free",
+        speed: "fast",
+        object: "model",
+        owned_by: "qwen",
+      },
+
       /* Cloud OpenRouter (100% Free Tier Models & Hosted NVIDIA Nemotron) */
+      /* OpenCode Console pay-as-you-go and Go (OpenAI-compatible inference) */
+      {
+        id: "opencode/deepseek-v4.1-flash",
+        name: "opencode/deepseek-v4.1-flash",
+        description: "DeepSeek V4.1 Flash via OpenCode Console pay-as-you-go",
+        category: "opencode",
+        providerName: "opencode console",
+        contextLimit: "varies by provider catalog",
+        costTier: "OpenCode Console API key and workspace balance",
+        rateLimit: "account limits apply",
+        badge: "console · deepseek flash",
+        speed: "fast",
+        object: "model",
+        owned_by: "opencode",
+      },
+      {
+        id: "opencode-go/deepseek-v4.1-flash",
+        name: "opencode-go/deepseek-v4.1-flash",
+        description: "DeepSeek V4.1 Flash via OpenCode Go",
+        category: "opencode",
+        providerName: "opencode go",
+        contextLimit: "varies by provider catalog",
+        costTier: "OpenCode Go subscription and Console API key",
+        rateLimit: "account limits apply",
+        badge: "go · deepseek flash",
+        speed: "fast",
+        object: "model",
+        owned_by: "opencode",
+      },
+
       {
         id: "cloud/nvidia/nemotron-3.5-lightning:free",
         name: "cloud/nvidia/nemotron-3.5-lightning:free",

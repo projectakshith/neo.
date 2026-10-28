@@ -10,4 +10,5 @@ export * from "./auth/types.js";
 export * from "./auth/registry.js";
 export * from "./auth/providers/antigravity.js";
 export * from "./auth/providers/openrouter.js";
+export * from "./auth/providers/opencode.js";
 export * from "./auth/providers/local.js";

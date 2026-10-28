@@ -36,6 +36,11 @@ describe("Neo Router", () => {
     assert.equal(adapter2.name, "cloud");
   });
 
+  it("routes OpenCode Zen and Go models to the OpenCode adapter", () => {
+    assert.equal(router.resolveAdapter("opencode/deepseek-v4.1-flash").name, "opencode");
+    assert.equal(router.resolveAdapter("opencode-go/deepseek-v4.1-flash").name, "opencode");
+  });
+
   it("lists available models across all providers", () => {
     const models = router.getAvailableModels();
     assert.ok(models.length > 0);
@@ -43,5 +48,6 @@ describe("Neo Router", () => {
     assert.ok(modelIds.includes("claude-opus-4-6-thinking"));
     assert.ok(modelIds.includes("gemini-3.8-flash-high"));
     assert.ok(modelIds.includes("local/qwen2.5-coder:7b"));
+    assert.ok(modelIds.includes("opencode/deepseek-v4.1-flash"));
   });
 });

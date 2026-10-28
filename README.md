@@ -7,6 +7,7 @@ A lightweight, high-performance protocol proxy and model router that translates 
 * **Antigravity**: Direct connection to Google's internal Cloud Code Private API (`daily-cloudcode-pa.googleapis.com` / `cloudcode-pa.googleapis.com`) serving **Claude Opus 4.6 (Thinking)**, **Claude Sonnet 4.6**, and **Gemini 3.8 Flash** without wrapping the `agy` CLI binary.
 * **Local Models**: Direct streaming proxy to local Ollama instances (`http://127.0.0.1:11434`).
 * **Cloud Models**: Direct pass-through to OpenRouter and custom OpenAI-compatible providers.
+* **Free model routes**: BazaarLink's OpenAI-compatible API, including DeepSeek V4 Flash and its dynamic free-model router.
 
 ---
 
@@ -46,8 +47,15 @@ Neo automatically inspects the `model` parameter:
 | `local/*` / `ollama/*` | **Local (Ollama)** | Local models on `127.0.0.1:11434` |
 | `qwen*` / `llama*` / `deepseek-r1*` | **Local (Ollama)** | Local model auto-detection |
 | `cloud/*` / `openrouter/*` | **Cloud** | OpenRouter cloud models |
+| `bazaarlink/*` | **BazaarLink** | Direct model selection or `auto:free` routing |
+| `opencode/<model>` | **OpenCode Console** | Saved OpenCode Console sign-in or API key and pay-as-you-go balance |
+| `opencode-go/<model>` | **OpenCode Go** | Saved OpenCode Console sign-in or API key from a workspace with an active Go subscription |
+
+Set `BAZAARLINK_API_KEY` in `.env` to enable these routes. Neo sends `X-Free-Fallback: false`, so an exhausted free quota returns an error instead of silently using paid credits. BazaarLink's free model list and quotas can change; `auto:free` picks from its currently available free routes. See [BazaarLink's free-model docs](https://bazaarlink.ai/en/docs#free-models) and [model catalog](https://api.bazaarlink.ai/v1/models).
 
 ---
+
+OpenCode inference uses the Console API directly: `opencode/<model-id>` targets `https://opencode.ai/inference/openai/v1/chat/completions`, while `opencode-go/<model-id>` targets `https://opencode.ai/inference/go/openai/v1/chat/completions`. Neo reads the active device sign-in from OpenCode's local credential database, refreshes it when needed, and sends its workspace and session headers with Morpheus's direct model request. Alternatively, run `/login opencode <api-key>` to store a Console key in Keychain. Pay-as-you-go models need workspace balance; Go models need an active Go subscription. See [OpenCode Console API docs](https://dev.opencode.ai/v2/docs/console/api/) and [harness docs](https://dev.opencode.ai/v2/docs/console/harnesses/).
 
 ### Zero-Leak Keychain Authentication
 

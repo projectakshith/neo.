@@ -4,6 +4,7 @@ import { ClaudeAuthProvider } from "./providers/claude.js";
 import { AntigravityAuthProvider } from "./providers/antigravity.js";
 import { OpenRouterAuthProvider } from "./providers/openrouter.js";
 import { LocalAuthProvider } from "./providers/local.js";
+import { OpenCodeAuthProvider } from "./providers/opencode.js";
 
 export class AuthRegistry {
   private providers: Map<string, AuthProvider> = new Map();
@@ -14,6 +15,7 @@ export class AuthRegistry {
     this.register(new ClaudeAuthProvider());
     this.register(new AntigravityAuthProvider());
     this.register(new OpenRouterAuthProvider());
+    this.register(new OpenCodeAuthProvider());
     this.register(new LocalAuthProvider());
   }
 

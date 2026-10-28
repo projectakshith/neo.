@@ -236,6 +236,18 @@ export function createServer(): http.Server {
             );
             return;
           }
+        } else if (adapter.name === "opencode") {
+          const { OpenCodeAuthProvider } = await import("./auth/providers/opencode.js");
+          if (!(await OpenCodeAuthProvider.getAuthorization())) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              error: {
+                message: "No OpenCode Console sign-in found. Run `opencode auth login opencode` and restart Neo, or set OPENCODE_API_KEY.",
+                type: "authentication_error",
+              },
+            }));
+            return;
+          }
         }
 
         const isStream = requestBody.stream !== false;

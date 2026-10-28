@@ -39,6 +39,19 @@ export interface NeoConfig {
     openrouterBaseUrl: string;
     openrouterApiKey?: string;
   };
+  groq: {
+    baseUrl: string;
+    apiKey?: string;
+  };
+  bazaarlink: {
+    baseUrl: string;
+    apiKey?: string;
+  };
+  opencode: {
+    consoleBaseUrl: string;
+    goBaseUrl: string;
+    apiKey?: string;
+  };
   codex: {
     baseUrl: string;
     authPath: string;
@@ -72,6 +85,19 @@ export const config: NeoConfig = {
   cloud: {
     openrouterBaseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
     openrouterApiKey: process.env.OPENROUTER_API_KEY,
+  },
+  groq: {
+    baseUrl: process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1",
+    apiKey: process.env.GROQ_API_KEY,
+  },
+  bazaarlink: {
+    baseUrl: process.env.BAZAARLINK_BASE_URL || "https://api.bazaarlink.ai/v1",
+    apiKey: process.env.BAZAARLINK_API_KEY,
+  },
+  opencode: {
+    consoleBaseUrl: process.env.OPENCODE_CONSOLE_BASE_URL || process.env.OPENCODE_ZEN_BASE_URL || process.env.OPENCODE_INFERENCE_BASE_URL || "https://opencode.ai/inference/openai/v1",
+    goBaseUrl: process.env.OPENCODE_GO_BASE_URL || "https://opencode.ai/inference/go/openai/v1",
+    apiKey: process.env.OPENCODE_API_KEY,
   },
   codex: {
     baseUrl: process.env.CODEX_APP_SERVER_CHATGPT_BASE_URL || process.env.CODEX_BASE_URL || "https://chatgpt.com/backend-api",
