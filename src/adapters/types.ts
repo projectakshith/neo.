@@ -1,6 +1,6 @@
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content?: string | null;
+  content?: string | Array<Record<string, any>> | null;
   name?: string;
   tool_calls?: Array<{
     id: string;

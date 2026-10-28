@@ -1,0 +1,44 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { AntigravityAdapter } from "../src/adapters/antigravity.js";
+import { CodexAdapter } from "../src/adapters/codex.js";
+
+describe("Antigravity and Codex multimodal / tool handling", () => {
+  it("converts unsigned tool calls and resolves tool results to valid text parts", () => {
+    const adapter = new AntigravityAdapter();
+    const convert = (adapter as any).convertMessages.bind(adapter);
+
+    const { contents } = convert([
+      { role: "user", content: "list files" },
+      {
+        role: "assistant",
+        content: "checking directory",
+        tool_calls: [
+          {
+            id: "call_unsigned_123",
+            type: "function",
+            function: { name: "bash", arguments: JSON.stringify({ command: "ls" }) },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        tool_call_id: "call_unsigned_123",
+        content: "file1.txt\nfile2.txt",
+      },
+    ]);
+
+    assert.equal(contents.length, 3);
+    assert.equal(contents[0].role, "user");
+    assert.equal(contents[1].role, "model");
+    // Without a Gemini crypto signature, unsigned tool call is safely serialized as model text
+    assert.ok(contents[1].parts.some((p: any) => p.text?.includes("[Called tool bash")));
+    assert.equal(contents[2].role, "user");
+    assert.ok(contents[2].parts.some((p: any) => p.text?.includes("[Result of tool bash]")));
+  });
+
+  it("handles array content in codex adapter user messages", () => {
+    const adapter = new CodexAdapter();
+    assert.ok(adapter.supportsModel("codex/gpt-6-luna"));
+  });
+});

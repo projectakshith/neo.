@@ -50,7 +50,7 @@ export class ClaudeAdapter implements Adapter {
     }
 
     const model = this.normalizeModel(req.model);
-    const sessionId = randomUUID();
+    const sessionId = req.prompt_cache_key || randomUUID();
 
     /* System prompt formatting with required Anthropic subscription billing header */
     const systemBlocks: Array<{ type: string; text: string }> = [
@@ -69,9 +69,15 @@ export class ClaudeAdapter implements Adapter {
     for (const msg of req.messages) {
       if (msg.role === "system") {
         if (msg.content) {
+          const text =
+            typeof msg.content === "string"
+              ? msg.content
+              : Array.isArray(msg.content)
+              ? msg.content.map((c: any) => (typeof c === "string" ? c : c?.text || "")).join("")
+              : String(msg.content);
           systemBlocks.push({
             type: "text",
-            text: msg.content,
+            text,
           });
         }
         continue;

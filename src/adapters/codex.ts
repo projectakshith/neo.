@@ -43,35 +43,43 @@ export class CodexAdapter implements Adapter {
     }
 
     const model = this.normalizeModel(req.model);
-    const sessionId = randomUUID();
+    const sessionId = req.prompt_cache_key || randomUUID();
     const installationId = randomUUID();
 
     /* Translate messages to Responses API input format */
-    const input: Array<{
-      role: string;
-      content: Array<Record<string, unknown>>;
-    }> = [];
+    const input: Array<Record<string, unknown>> = [];
+
+    const stringifyContent = (content: unknown): string => {
+      if (typeof content === "string") return content;
+      if (Array.isArray(content)) {
+        return content
+          .map((part) => {
+            if (typeof part === "string") return part;
+            if (part && typeof part === "object" && "text" in part && typeof (part as any).text === "string") {
+              return (part as any).text;
+            }
+            return "";
+          })
+          .join("");
+      }
+      return content ? String(content) : "";
+    };
 
     let instructions = "You are a helpful coding assistant.";
 
     for (const msg of req.messages) {
       if (msg.role === "system") {
         if (msg.content) {
-          instructions = msg.content;
+          instructions = stringifyContent(msg.content);
         }
         continue;
       }
 
       if (msg.role === "tool") {
         input.push({
-          role: "tool",
-          content: [
-            {
-              type: "function_call_output",
-              call_id: msg.tool_call_id || "",
-              output: msg.content || "",
-            },
-          ],
+          type: "function_call_output",
+          call_id: msg.tool_call_id || "",
+          output: stringifyContent(msg.content),
         });
         continue;
       }
@@ -79,14 +87,22 @@ export class CodexAdapter implements Adapter {
       if (msg.role === "assistant") {
         const parts: Array<Record<string, unknown>> = [];
         if (msg.content) {
-          parts.push({
-            type: "output_text",
-            text: msg.content,
-          });
+          const text = stringifyContent(msg.content);
+          if (text) {
+            parts.push({
+              type: "output_text",
+              text,
+            });
+            input.push({
+              type: "message",
+              role: "assistant",
+              content: parts.splice(0),
+            });
+          }
         }
         if (msg.tool_calls && msg.tool_calls.length > 0) {
           for (const tc of msg.tool_calls) {
-            parts.push({
+            input.push({
               type: "function_call",
               call_id: tc.id,
               name: tc.function.name,
@@ -94,21 +110,42 @@ export class CodexAdapter implements Adapter {
             });
           }
         }
-        if (parts.length > 0) {
-          input.push({ role: "assistant", content: parts });
-        }
         continue;
       }
 
       /* User message */
+      const userParts: Array<Record<string, unknown>> = [];
+      if (typeof msg.content === "string") {
+        userParts.push({
+          type: "input_text",
+          text: msg.content,
+        });
+      } else if (Array.isArray(msg.content)) {
+        for (const item of msg.content as any[]) {
+          if (typeof item === "string") {
+            userParts.push({ type: "input_text", text: item });
+          } else if (item?.type === "text" && typeof item.text === "string") {
+            userParts.push({ type: "input_text", text: item.text });
+          } else if (item?.type === "image_url") {
+            userParts.push({
+              type: "input_image",
+              image_url: typeof item.image_url === "string" ? item.image_url : item.image_url?.url,
+            });
+          }
+        }
+      }
+
+      if (userParts.length === 0) {
+        userParts.push({
+          type: "input_text",
+          text: stringifyContent(msg.content),
+        });
+      }
+
       input.push({
+        type: "message",
         role: "user",
-        content: [
-          {
-            type: "input_text",
-            text: msg.content || "",
-          },
-        ],
+        content: userParts,
       });
     }
 

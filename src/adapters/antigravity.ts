@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
 import { TokenManager } from "../auth/tokenManager.js";
+import { toGeminiSchema } from "./gemini-schema.js";
 import type {
   Adapter,
   ChatCompletionRequest,
@@ -38,6 +39,7 @@ export class AntigravityAdapter implements Adapter {
   public name = "antigravity";
   private static thoughtSignatureCache = new Map<string, string>();
   private static lastThoughtSignature?: string;
+  private static callIdToNameCache = new Map<string, string>();
 
   public supportsModel(model: string): boolean {
     const m = model.toLowerCase();
@@ -107,12 +109,14 @@ export class AntigravityAdapter implements Adapter {
     }
 
     if (req.tools && req.tools.length > 0) {
+      /* Google validates this payload for every routed model, and its Schema
+       * proto rejects full JSON Schema keywords such as `const`. */
       innerRequest.tools = [
         {
           functionDeclarations: req.tools.map((t: ChatTool) => ({
             name: t.function.name,
             description: t.function.description || "",
-            parameters: t.function.parameters || { type: "OBJECT", properties: {} },
+            parameters: toGeminiSchema(t.function.parameters ?? { type: "object", properties: {} }),
           })),
         },
       ];
@@ -182,6 +186,7 @@ export class AntigravityAdapter implements Adapter {
                   prompt_tokens: usageMetadata.promptTokenCount || 0,
                   completion_tokens: usageMetadata.candidatesTokenCount || 0,
                   total_tokens: usageMetadata.totalTokenCount || 0,
+                  cached_input_tokens: usageMetadata.cachedContentTokenCount || 0,
                 },
               };
               onChunk(`data: ${JSON.stringify(usageChunk)}\n\n`);
@@ -243,6 +248,8 @@ export class AntigravityAdapter implements Adapter {
               if (part.functionCall) {
                 const call = part.functionCall;
                 const callId = call.id || `call_${randomUUID().slice(0, 8)}`;
+                AntigravityAdapter.callIdToNameCache.set(callId, call.name);
+                AntigravityAdapter.callIdToNameCache.set(call.name, call.name);
                 const callSig = sig || (part as any).thoughtSignature || (part as any).thought_signature || AntigravityAdapter.lastThoughtSignature;
                 if (callSig) {
                   AntigravityAdapter.thoughtSignatureCache.set(callId, callSig);
@@ -386,10 +393,46 @@ export class AntigravityAdapter implements Adapter {
   } {
     const contents: GoogleContent[] = [];
     let systemInstruction = "";
+    const callIdToName = new Map<string, string>();
+
+    /* Index all assistant tool calls by id across conversation history */
+    for (const msg of messages) {
+      if (msg.role === "assistant" && msg.tool_calls) {
+        for (const tc of msg.tool_calls) {
+          if (tc.id && tc.function?.name) {
+            callIdToName.set(tc.id, tc.function.name);
+          }
+        }
+      }
+    }
+
+    /* Identify which tool calls possess valid Gemini thought signatures */
+    const signedCallIds = new Set<string>();
+    for (const msg of messages) {
+      if (msg.role === "assistant" && msg.tool_calls) {
+        for (const tc of msg.tool_calls) {
+          if (tc.id && tc.function?.name) {
+            callIdToName.set(tc.id, tc.function.name);
+            const sig =
+              AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
+              AntigravityAdapter.thoughtSignatureCache.get(tc.function.name);
+            if (sig) {
+              signedCallIds.add(tc.id);
+            }
+          }
+        }
+      }
+    }
 
     for (const msg of messages) {
       if (msg.role === "system") {
-        systemInstruction += (systemInstruction ? "\n" : "") + (msg.content || "");
+        const text =
+          typeof msg.content === "string"
+            ? msg.content
+            : Array.isArray(msg.content)
+            ? msg.content.map((c: any) => (typeof c === "string" ? c : c?.text || "")).join("")
+            : String(msg.content || "");
+        systemInstruction += (systemInstruction ? "\n" : "") + text;
         continue;
       }
 
@@ -404,34 +447,41 @@ export class AntigravityAdapter implements Adapter {
       if (msg.role === "assistant") {
         const parts: GooglePart[] = [];
         if (msg.content) {
-          parts.push({ text: msg.content });
+          parts.push(...this.toUserParts(msg.content as unknown));
         }
         if (msg.tool_calls) {
           for (const tc of msg.tool_calls) {
-            let parsedArgs = {};
-            try {
-              parsedArgs = JSON.parse(tc.function.arguments);
-            } catch {
-              parsedArgs = { raw: tc.function.arguments };
-            }
+            const sig = signedCallIds.has(tc.id)
+              ? AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
+                AntigravityAdapter.thoughtSignatureCache.get(tc.function.name)
+              : undefined;
 
-            const sig =
-              AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
-              AntigravityAdapter.thoughtSignatureCache.get(tc.function.name) ||
-              AntigravityAdapter.lastThoughtSignature;
-
-            const partObj: GooglePart = {
-              functionCall: {
-                name: tc.function.name,
-                args: parsedArgs as Record<string, unknown>,
-                id: tc.id,
-              },
-            };
+            /* Gemini requires a valid cryptographic thought signature on functionCall parts.
+             * If the tool call originated from another model (Claude/Codex/local) without a Gemini
+             * signature, serialize it as structured assistant text to preserve context without
+             * triggering upstream 400 INVALID_ARGUMENT errors. */
             if (sig) {
-              partObj.thoughtSignature = sig;
-              partObj.thought_signature = sig;
+              let parsedArgs = {};
+              try {
+                parsedArgs = JSON.parse(tc.function.arguments);
+              } catch {
+                parsedArgs = { raw: tc.function.arguments };
+              }
+
+              parts.push({
+                functionCall: {
+                  name: tc.function.name,
+                  args: parsedArgs as Record<string, unknown>,
+                  id: tc.id,
+                },
+                thoughtSignature: sig,
+                thought_signature: sig,
+              });
+            } else {
+              parts.push({
+                text: `[Called tool ${tc.function.name} with arguments: ${tc.function.arguments}]`,
+              });
             }
-            parts.push(partObj);
           }
         }
         if (parts.length > 0) {
@@ -441,24 +491,65 @@ export class AntigravityAdapter implements Adapter {
       }
 
       if (msg.role === "tool") {
-        let parsedResult = {};
-        try {
-          parsedResult = JSON.parse(msg.content || "{}");
-        } catch {
-          parsedResult = { output: msg.content || "" };
-        }
-        contents.push({
-          role: "user",
-          parts: [
-            {
-              functionResponse: {
-                name: msg.name || "tool_result",
-                response: parsedResult as Record<string, unknown>,
-                id: msg.tool_call_id,
-              },
+        let parsedResult: unknown = {};
+        const contentStr =
+          typeof msg.content === "string"
+            ? msg.content
+            : Array.isArray(msg.content)
+            ? msg.content.map((c: any) => (typeof c === "string" ? c : c?.text || "")).join("")
+            : String(msg.content || "");
+
+        const toolName =
+          msg.name ||
+          (msg.tool_call_id ? callIdToName.get(msg.tool_call_id) : undefined) ||
+          (msg.tool_call_id ? AntigravityAdapter.callIdToNameCache.get(msg.tool_call_id) : undefined) ||
+          "tool_result";
+
+        const isSigned = msg.tool_call_id ? signedCallIds.has(msg.tool_call_id) : false;
+
+        if (isSigned) {
+          try {
+            parsedResult = JSON.parse(contentStr || "{}");
+          } catch {
+            parsedResult = { output: contentStr };
+          }
+          const response = parsedResult !== null && typeof parsedResult === "object" && !Array.isArray(parsedResult)
+            ? parsedResult as Record<string, unknown>
+            : { output: parsedResult };
+
+          const part: GooglePart = {
+            functionResponse: {
+              name: toolName,
+              response,
+              id: msg.tool_call_id,
             },
-          ],
-        });
+          };
+
+          /* Merge adjacent functionResponses into the same user turn for valid Gemini multi-turn proto */
+          const prevContent = contents[contents.length - 1];
+          if (prevContent && prevContent.role === "user" && prevContent.parts.every((p) => Boolean(p.functionResponse))) {
+            prevContent.parts.push(part);
+          } else {
+            contents.push({
+              role: "user",
+              parts: [part],
+            });
+          }
+        } else {
+          /* Fallback for unsigned tool results (from Claude/Codex turns): emit as user text block */
+          const textPart: GooglePart = {
+            text: `[Result of tool ${toolName}]:\n${contentStr}`,
+          };
+          const prevContent = contents[contents.length - 1];
+          if (prevContent && prevContent.role === "user" && !prevContent.parts.some((p) => Boolean(p.functionResponse))) {
+            prevContent.parts.push(textPart);
+          } else {
+            contents.push({
+              role: "user",
+              parts: [textPart],
+            });
+          }
+        }
       }
     }
 
