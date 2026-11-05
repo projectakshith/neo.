@@ -15,12 +15,7 @@ export class ClaudeAdapter implements Adapter {
     const m = model.toLowerCase();
     return (
       m.startsWith("claude/") ||
-      m === "claude" ||
-      m.startsWith("claude-opus-5") ||
-      m.startsWith("claude-sonnet-5") ||
-      m.startsWith("claude-haiku-4") ||
-      m.startsWith("claude-opus-4-5") ||
-      m.startsWith("claude-sonnet-4-5")
+      m === "claude"
     );
   }
 
@@ -219,7 +214,8 @@ export class ClaudeAdapter implements Adapter {
     let cacheReadInputTokens = 0;
     let cacheCreationInputTokens = 0;
     let usageReported = false;
-    let currentToolCallIndex = 0;
+    let toolCallCount = 0;
+    const blockIndexToToolCallIndex = new Map<number, number>();
 
     const emitChunk = (delta: Record<string, unknown>, finishReason: string | null = null, usageObj?: Record<string, unknown>) => {
       const chunk = {
@@ -270,17 +266,21 @@ export class ClaudeAdapter implements Adapter {
                 typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number";
             }
           } else if (event.type === "content_block_start") {
+            const blockIndex = typeof event.index === "number" ? event.index : 0;
             if (event.content_block?.type === "tool_use") {
               const tc = event.content_block;
+              const toolIdx = toolCallCount++;
+              blockIndexToToolCallIndex.set(blockIndex, toolIdx);
+              const initialArgs = tc.input ? (typeof tc.input === "string" ? tc.input : JSON.stringify(tc.input)) : "";
               emitChunk({
                 tool_calls: [
                   {
-                    index: currentToolCallIndex,
+                    index: toolIdx,
                     id: tc.id,
                     type: "function",
                     function: {
                       name: tc.name,
-                      arguments: "",
+                      arguments: initialArgs,
                     },
                   },
                 ],
@@ -290,11 +290,15 @@ export class ClaudeAdapter implements Adapter {
             const delta = event.delta;
             if (delta?.type === "text_delta" && delta.text) {
               emitChunk({ content: delta.text });
+            } else if (delta?.type === "thinking_delta" && delta.thinking) {
+              emitChunk({ reasoning_content: delta.thinking });
             } else if (delta?.type === "input_json_delta" && delta.partial_json) {
+              const blockIndex = typeof event.index === "number" ? event.index : 0;
+              const toolIdx = blockIndexToToolCallIndex.get(blockIndex) ?? 0;
               emitChunk({
                 tool_calls: [
                   {
-                    index: currentToolCallIndex,
+                    index: toolIdx,
                     function: {
                       arguments: delta.partial_json,
                     },
@@ -303,7 +307,7 @@ export class ClaudeAdapter implements Adapter {
               });
             }
           } else if (event.type === "content_block_stop") {
-            currentToolCallIndex++;
+            /* Block completed */
           } else if (event.type === "message_delta") {
             if (event.usage) {
               completionTokens = (event.usage.output_tokens || completionTokens);
