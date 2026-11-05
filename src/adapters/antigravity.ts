@@ -249,11 +249,9 @@ export class AntigravityAdapter implements Adapter {
                 const call = part.functionCall;
                 const callId = call.id || `call_${randomUUID().slice(0, 8)}`;
                 AntigravityAdapter.callIdToNameCache.set(callId, call.name);
-                AntigravityAdapter.callIdToNameCache.set(call.name, call.name);
                 const callSig = sig || (part as any).thoughtSignature || (part as any).thought_signature || AntigravityAdapter.lastThoughtSignature;
                 if (callSig) {
                   AntigravityAdapter.thoughtSignatureCache.set(callId, callSig);
-                  AntigravityAdapter.thoughtSignatureCache.set(call.name, callSig);
                   AntigravityAdapter.lastThoughtSignature = callSig;
                 }
 
@@ -413,9 +411,7 @@ export class AntigravityAdapter implements Adapter {
         for (const tc of msg.tool_calls) {
           if (tc.id && tc.function?.name) {
             callIdToName.set(tc.id, tc.function.name);
-            const sig =
-              AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
-              AntigravityAdapter.thoughtSignatureCache.get(tc.function.name);
+            const sig = AntigravityAdapter.thoughtSignatureCache.get(tc.id);
             if (sig) {
               signedCallIds.add(tc.id);
             }
@@ -452,8 +448,7 @@ export class AntigravityAdapter implements Adapter {
         if (msg.tool_calls) {
           for (const tc of msg.tool_calls) {
             const sig = signedCallIds.has(tc.id)
-              ? AntigravityAdapter.thoughtSignatureCache.get(tc.id) ||
-                AntigravityAdapter.thoughtSignatureCache.get(tc.function.name)
+              ? AntigravityAdapter.thoughtSignatureCache.get(tc.id)
               : undefined;
 
             /* Gemini requires a valid cryptographic thought signature on functionCall parts.
