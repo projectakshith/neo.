@@ -271,7 +271,12 @@ export class ClaudeAdapter implements Adapter {
               const tc = event.content_block;
               const toolIdx = toolCallCount++;
               blockIndexToToolCallIndex.set(blockIndex, toolIdx);
-              const initialArgs = tc.input ? (typeof tc.input === "string" ? tc.input : JSON.stringify(tc.input)) : "";
+              const initialArgs =
+                tc.input && typeof tc.input === "object" && Object.keys(tc.input).length > 0
+                  ? JSON.stringify(tc.input)
+                  : typeof tc.input === "string"
+                  ? tc.input
+                  : "";
               emitChunk({
                 tool_calls: [
                   {
