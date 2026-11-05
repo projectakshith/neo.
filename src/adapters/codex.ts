@@ -202,7 +202,7 @@ export class CodexAdapter implements Adapter {
     const completionId = `chatcmpl-${randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
     let toolCallIndex = 0;
-    const activeToolCalls = new Map<string, { index: number; id: string; name: string }>();
+    const activeToolCalls = new Map<string, { index: number; id: string; name: string; emittedArgs: string }>();
 
     try {
       while (true) {
@@ -246,7 +246,11 @@ export class CodexAdapter implements Adapter {
             if (eventType === "response.output_item.added" && data.item?.type === "function_call") {
               const item = data.item;
               const idx = toolCallIndex++;
-              activeToolCalls.set(item.id, { index: idx, id: item.id, name: item.name });
+              const callId = item.call_id || item.id;
+              const initialArgs = typeof item.arguments === "string" ? item.arguments : "";
+              const active = { index: idx, id: callId, name: item.name, emittedArgs: initialArgs };
+              activeToolCalls.set(item.id, active);
+              if (item.call_id) activeToolCalls.set(item.call_id, active);
 
               const chunk = {
                 id: completionId,
@@ -260,11 +264,11 @@ export class CodexAdapter implements Adapter {
                       tool_calls: [
                         {
                           index: idx,
-                          id: item.id,
+                          id: callId,
                           type: "function",
                           function: {
                             name: item.name,
-                            arguments: "",
+                            arguments: initialArgs,
                           },
                         },
                       ],
@@ -278,8 +282,12 @@ export class CodexAdapter implements Adapter {
 
             /* Tool call argument deltas */
             if (eventType === "response.function_call_arguments.delta" && data.delta) {
-              const active = data.item_id ? activeToolCalls.get(data.item_id) : undefined;
+              const key = data.item_id || data.call_id;
+              const active = key ? activeToolCalls.get(key) : undefined;
               const idx = active ? active.index : 0;
+              if (active) {
+                active.emittedArgs += data.delta;
+              }
 
               const chunk = {
                 id: completionId,
@@ -306,9 +314,133 @@ export class CodexAdapter implements Adapter {
               onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
             }
 
+            /* Tool call argument complete (frequently sent on parallel calls without deltas) */
+            if (eventType === "response.function_call_arguments.done" && typeof data.arguments === "string") {
+              const key = data.item_id || data.call_id;
+              const active = key ? activeToolCalls.get(key) : undefined;
+              if (active) {
+                let missing = "";
+                if (!active.emittedArgs) {
+                  missing = data.arguments;
+                } else if (data.arguments.startsWith(active.emittedArgs)) {
+                  missing = data.arguments.slice(active.emittedArgs.length);
+                }
+                if (missing) {
+                  active.emittedArgs += missing;
+                  const chunk = {
+                    id: completionId,
+                    object: "chat.completion.chunk",
+                    created,
+                    model,
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          tool_calls: [
+                            {
+                              index: active.index,
+                              function: {
+                                arguments: missing,
+                              },
+                            },
+                          ],
+                        },
+                        finish_reason: null,
+                      },
+                    ],
+                  };
+                  onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+                }
+              }
+            }
+
+            /* Tool call item completed */
+            if (eventType === "response.output_item.done" && data.item?.type === "function_call") {
+              const item = data.item;
+              const key = item.id || item.call_id;
+              const active = key ? activeToolCalls.get(key) : undefined;
+              const fullArgs = typeof item.arguments === "string" ? item.arguments : "";
+              if (active && fullArgs) {
+                let missing = "";
+                if (!active.emittedArgs) {
+                  missing = fullArgs;
+                } else if (fullArgs.startsWith(active.emittedArgs)) {
+                  missing = fullArgs.slice(active.emittedArgs.length);
+                }
+                if (missing) {
+                  active.emittedArgs += missing;
+                  const chunk = {
+                    id: completionId,
+                    object: "chat.completion.chunk",
+                    created,
+                    model,
+                    choices: [
+                      {
+                        index: 0,
+                        delta: {
+                          tool_calls: [
+                            {
+                              index: active.index,
+                              function: {
+                                arguments: missing,
+                              },
+                            },
+                          ],
+                        },
+                        finish_reason: null,
+                      },
+                    ],
+                  };
+                  onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+                }
+              }
+            }
+
             /* Response completed with exact usage accounting */
             if (eventType === "response.completed") {
               const resp = data.response;
+              if (Array.isArray(resp?.output)) {
+                for (const outItem of resp.output) {
+                  if (outItem?.type === "function_call" && outItem.arguments) {
+                    const key = outItem.id || outItem.call_id;
+                    const active = key ? activeToolCalls.get(key) : undefined;
+                    if (active) {
+                      let missing = "";
+                      if (!active.emittedArgs) {
+                        missing = outItem.arguments;
+                      } else if (outItem.arguments.startsWith(active.emittedArgs)) {
+                        missing = outItem.arguments.slice(active.emittedArgs.length);
+                      }
+                      if (missing) {
+                        active.emittedArgs += missing;
+                        const chunk = {
+                          id: completionId,
+                          object: "chat.completion.chunk",
+                          created,
+                          model,
+                          choices: [
+                            {
+                              index: 0,
+                              delta: {
+                                tool_calls: [
+                                  {
+                                    index: active.index,
+                                    function: {
+                                      arguments: missing,
+                                    },
+                                  },
+                                ],
+                              },
+                              finish_reason: null,
+                            },
+                          ],
+                        };
+                        onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+                      }
+                    }
+                  }
+                }
+              }
               const u = resp?.usage;
               const hasTools = activeToolCalls.size > 0;
 
