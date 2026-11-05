@@ -32,22 +32,52 @@ export class ClaudeAdapter implements Adapter {
     return clean;
   }
 
-  public async handleStream(
-    req: ChatCompletionRequest,
-    onChunk: (chunk: string) => void,
-    signal?: AbortSignal
-  ): Promise<void> {
-    const creds = ClaudeAuthProvider.getCredentials();
-    if (!creds) {
-      throw new Error(
-        "No active Claude Pro OAuth session found in Keychain. Run `claude auth login` or set CLAUDE_ACCESS_TOKEN."
-      );
+  public convertContent(content: unknown): Array<Record<string, unknown>> | string {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return content ? String(content) : "";
+
+    const blocks: Array<Record<string, unknown>> = [];
+    for (const item of content as any[]) {
+      if (typeof item === "string") {
+        blocks.push({ type: "text", text: item });
+      } else if (item?.type === "text" && typeof item.text === "string") {
+        blocks.push({ type: "text", text: item.text });
+      } else if (item?.type === "image_url") {
+        const rawUrl = typeof item.image_url === "string" ? item.image_url : item.image_url?.url || "";
+        const match = /^data:([^;]+);base64,(.+)$/s.exec(rawUrl);
+        if (match) {
+          blocks.push({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: match[1],
+              data: match[2].trim(),
+            },
+          });
+        } else if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+          blocks.push({
+            type: "image",
+            source: {
+              type: "url",
+              url: rawUrl,
+            },
+          });
+        }
+      } else if (item?.type === "image" && item.source) {
+        blocks.push(item);
+      }
     }
 
-    const model = this.normalizeModel(req.model);
-    const sessionId = req.prompt_cache_key || randomUUID();
+    return blocks.length > 0 ? blocks : "";
+  }
 
-    /* System prompt formatting with required Anthropic subscription billing header */
+  public convertMessages(reqMessages: ChatMessage[]): {
+    systemBlocks: Array<{ type: string; text: string }>;
+    messages: Array<{
+      role: "user" | "assistant";
+      content: Array<Record<string, unknown>> | string;
+    }>;
+  } {
     const systemBlocks: Array<{ type: string; text: string }> = [
       {
         type: "text",
@@ -55,13 +85,12 @@ export class ClaudeAdapter implements Adapter {
       },
     ];
 
-    /* Convert OpenAI messages to Anthropic messages */
     const messages: Array<{
       role: "user" | "assistant";
       content: Array<Record<string, unknown>> | string;
     }> = [];
 
-    for (const msg of req.messages) {
+    for (const msg of reqMessages) {
       if (msg.role === "system") {
         if (msg.content) {
           const text =
@@ -85,7 +114,7 @@ export class ClaudeAdapter implements Adapter {
             {
               type: "tool_result",
               tool_use_id: msg.tool_call_id || "",
-              content: msg.content || "",
+              content: this.convertContent(msg.content),
             },
           ],
         });
@@ -95,10 +124,18 @@ export class ClaudeAdapter implements Adapter {
       if (msg.role === "assistant") {
         const parts: Array<Record<string, unknown>> = [];
         if (msg.content) {
-          parts.push({
-            type: "text",
-            text: msg.content,
-          });
+          const text =
+            typeof msg.content === "string"
+              ? msg.content
+              : Array.isArray(msg.content)
+              ? msg.content.map((c: any) => (typeof c === "string" ? c : c?.text || "")).join("")
+              : String(msg.content);
+          if (text) {
+            parts.push({
+              type: "text",
+              text,
+            });
+          }
         }
         if (msg.tool_calls && msg.tool_calls.length > 0) {
           for (const tc of msg.tool_calls) {
@@ -123,10 +160,30 @@ export class ClaudeAdapter implements Adapter {
       if (msg.role === "user") {
         messages.push({
           role: "user",
-          content: msg.content || "",
+          content: this.convertContent(msg.content),
         });
       }
     }
+
+    return { systemBlocks, messages };
+  }
+
+  public async handleStream(
+    req: ChatCompletionRequest,
+    onChunk: (chunk: string) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const creds = ClaudeAuthProvider.getCredentials();
+    if (!creds) {
+      throw new Error(
+        "No active Claude Pro OAuth session found in Keychain. Run `claude auth login` or set CLAUDE_ACCESS_TOKEN."
+      );
+    }
+
+    const model = this.normalizeModel(req.model);
+    const sessionId = req.prompt_cache_key || randomUUID();
+
+    const { systemBlocks, messages } = this.convertMessages(req.messages);
 
     /* Convert tools to Anthropic tool schema */
     let tools: Array<Record<string, unknown>> | undefined;
