@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
+import { claudeQuotaCache } from "../claudeQuota.js";
 
 interface ClaudeKeychainPayload {
   claudeAiOauth: {
@@ -139,6 +140,8 @@ export class ClaudeAuthProvider implements AuthProvider {
       };
     }
 
+    const cliQuota = claudeQuotaCache.getCached();
+
     let email = creds.email;
     let orgName = "Personal Organization";
     let orgType = creds.subscriptionType || "claude_pro";
@@ -177,19 +180,29 @@ export class ClaudeAuthProvider implements AuthProvider {
       ],
     };
 
-    if (ClaudeAuthProvider.cachedRateLimits) {
-      if (ClaudeAuthProvider.cachedRateLimits.fiveHour) {
-        details.fiveHourUsedPercent = `${ClaudeAuthProvider.cachedRateLimits.fiveHour.usedPercent}%`;
+    const headerLimits = ClaudeAuthProvider.cachedRateLimits;
+    const cliIsNewer = Boolean(cliQuota && ClaudeAuthProvider.lastRateLimitsProbe < cliQuota.fetchedAt);
+    if (cliIsNewer && cliQuota) {
+      details.fiveHourUsedPercent = `${cliQuota.fiveHourUsedPercent}%`;
+      details.weeklyUsedPercent = `${cliQuota.weeklyUsedPercent}%`;
+      if (cliQuota.fiveHourReset) details.fiveHourResetsAt = cliQuota.fiveHourReset;
+      if (cliQuota.weeklyReset) details.weeklyResetsAt = cliQuota.weeklyReset;
+      details.quotaSource = "claude --print /usage";
+      details.quotaFetchedAt = new Date(cliQuota.fetchedAt).toISOString();
+    } else if (headerLimits) {
+      if (headerLimits.fiveHour) {
+        details.fiveHourUsedPercent = `${headerLimits.fiveHour.usedPercent}%`;
         details.fiveHourResetsAt = new Date(
-          ClaudeAuthProvider.cachedRateLimits.fiveHour.resetsAt * 1000
+          headerLimits.fiveHour.resetsAt * 1000
         ).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       }
-      if (ClaudeAuthProvider.cachedRateLimits.weekly) {
-        details.weeklyUsedPercent = `${ClaudeAuthProvider.cachedRateLimits.weekly.usedPercent}%`;
+      if (headerLimits.weekly) {
+        details.weeklyUsedPercent = `${headerLimits.weekly.usedPercent}%`;
         details.weeklyResetsAt = new Date(
-          ClaudeAuthProvider.cachedRateLimits.weekly.resetsAt * 1000
+          headerLimits.weekly.resetsAt * 1000
         ).toLocaleDateString();
       }
+      details.quotaSource = "Claude inference response headers";
     }
 
     return {
