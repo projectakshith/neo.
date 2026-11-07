@@ -3,10 +3,6 @@ import test from "node:test";
 import { AntigravityQuotaCache, parseAntigravityQuotaResponse } from "../src/auth/antigravityQuota.js";
 
 const response = {
-  buckets: [
-    { modelId: "gemini-2.5-pro", remainingFraction: 0.75, resetTime: "2026-11-07T17:58:58Z" },
-    { modelId: "gemini-2.5-flash", remainingFraction: 0.98, resetTime: "2026-11-07T17:58:58Z" },
-  ],
   groups: [
     {
       displayName: "Gemini Models",

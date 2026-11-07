@@ -27,7 +27,6 @@ interface QuotaApiGroup {
 
 interface QuotaApiResponse {
   groups?: unknown;
-  buckets?: unknown;
 }
 
 export function parseAntigravityQuotaResponse(
@@ -36,8 +35,7 @@ export function parseAntigravityQuotaResponse(
 ): AntigravityQuotaSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const result: AntigravityQuotaSnapshot = { fetchedAt };
-  const apiResponse = value as QuotaApiResponse;
-  const inputGroups = apiResponse.groups;
+  const inputGroups = (value as QuotaApiResponse).groups;
   if (Array.isArray(inputGroups)) for (const rawGroup of inputGroups) {
     if (!rawGroup || typeof rawGroup !== "object") continue;
     const group = rawGroup as QuotaApiGroup;
@@ -61,23 +59,6 @@ export function parseAntigravityQuotaResponse(
     if (Object.keys(parsed).length) result[key] = parsed;
   }
 
-  if (Array.isArray(apiResponse.buckets)) {
-    const geminiBuckets = apiResponse.buckets.filter((bucket): bucket is QuotaApiBucket & { modelId: string } =>
-      Boolean(bucket && typeof bucket === "object" && typeof (bucket as { modelId?: unknown }).modelId === "string" &&
-        (bucket as { modelId: string }).modelId.startsWith("gemini-")));
-    const valid = geminiBuckets.filter((bucket) => typeof bucket.remainingFraction === "number" &&
-      Number.isFinite(bucket.remainingFraction) && bucket.remainingFraction >= 0 && bucket.remainingFraction <= 1 &&
-      typeof bucket.resetTime === "string" && Number.isFinite(Date.parse(bucket.resetTime)));
-    if (valid.length) {
-      const current = result.gemini ?? {};
-      current.fiveHour = {
-        remainingPercent: Math.min(...valid.map((bucket) => bucket.remainingFraction as number)) * 100,
-        resetsAt: new Date(valid[0].resetTime as string).toISOString(),
-      };
-      result.gemini = current;
-    }
-  }
-
   return result.gemini || result.claudeGpt ? result : null;
 }
 
@@ -86,18 +67,16 @@ async function fetchQuotaSummary(): Promise<unknown> {
   const headers = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "User-Agent": config.antigravity.userAgent,
+    "User-Agent": config.antigravity.quotaUserAgent,
   };
   const body = JSON.stringify({ project: config.antigravity.projectId });
-  const [quotaResponse, summaryResponse] = await Promise.all([
-    fetch(`${config.antigravity.endpoint}/v1internal:retrieveUserQuota`, { method: "POST", headers, body }),
-    fetch(`${config.antigravity.endpoint}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers, body }),
-  ]);
-  if (!quotaResponse.ok) throw new Error(`Antigravity quota request failed (${quotaResponse.status})`);
-  const quota = await quotaResponse.json() as QuotaApiResponse;
-  if (!summaryResponse.ok) return quota;
-  const summary = await summaryResponse.json() as QuotaApiResponse;
-  return { ...quota, ...summary };
+  const response = await fetch(`${config.antigravity.endpoint}/v1internal:retrieveUserQuotaSummary`, {
+    method: "POST",
+    headers,
+    body,
+  });
+  if (!response.ok) throw new Error(`Antigravity quota request failed (${response.status})`);
+  return response.json();
 }
 
 export class AntigravityQuotaCache {

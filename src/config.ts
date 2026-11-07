@@ -27,6 +27,7 @@ export interface NeoConfig {
     endpoint: string;
     projectId: string;
     userAgent: string;
+    quotaUserAgent: string;
     keychainService: string;
     keychainAccount: string;
     clientId: string;
@@ -74,6 +75,7 @@ export const config: NeoConfig = {
     endpoint: process.env.AGY_ENDPOINT || "https://daily-cloudcode-pa.googleapis.com",
     projectId: process.env.AGY_PROJECT_ID || "default-cli-project",
     userAgent: "antigravity/0.22.5",
+    quotaUserAgent: process.env.AGY_QUOTA_USER_AGENT || "antigravity/hub/2.24.0",
     keychainService: "gemini",
     keychainAccount: "antigravity",
     clientId: process.env.AGY_CLIENT_ID || "",
