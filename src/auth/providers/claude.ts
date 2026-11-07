@@ -184,15 +184,11 @@ export class ClaudeAuthProvider implements AuthProvider {
     if (headerLimits) {
       if (headerLimits.fiveHour) {
         details.fiveHourUsedPercent = `${headerLimits.fiveHour.usedPercent}%`;
-        details.fiveHourResetsAt = new Date(
-          headerLimits.fiveHour.resetsAt * 1000
-        ).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        details.fiveHourResetsAt = new Date(headerLimits.fiveHour.resetsAt * 1000).toISOString();
       }
       if (headerLimits.weekly) {
         details.weeklyUsedPercent = `${headerLimits.weekly.usedPercent}%`;
-        details.weeklyResetsAt = new Date(
-          headerLimits.weekly.resetsAt * 1000
-        ).toLocaleDateString();
+        details.weeklyResetsAt = new Date(headerLimits.weekly.resetsAt * 1000).toISOString();
       }
       details.quotaSource = "Claude inference response headers";
     }

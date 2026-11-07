@@ -91,11 +91,11 @@ export class CodexAuthProvider implements AuthProvider {
       details.planType = limits.planType || "plus";
       if (limits.primary) {
         details.fiveHourUsedPercent = `${limits.primary.usedPercent}%`;
-        details.fiveHourResetsAt = new Date(limits.primary.resetsAt * 1000).toLocaleTimeString();
+        details.fiveHourResetsAt = new Date(limits.primary.resetsAt * 1000).toISOString();
       }
       if (limits.secondary) {
         details.weeklyUsedPercent = `${limits.secondary.usedPercent}%`;
-        details.weeklyResetsAt = new Date(limits.secondary.resetsAt * 1000).toLocaleDateString();
+        details.weeklyResetsAt = new Date(limits.secondary.resetsAt * 1000).toISOString();
       }
       if (limits.resetCredits !== undefined) {
         details.availableResetCredits = limits.resetCredits;
