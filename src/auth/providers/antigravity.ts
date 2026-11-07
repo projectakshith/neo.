@@ -36,7 +36,7 @@ export class AntigravityAuthProvider implements AuthProvider {
           weeklyResetsAt: weekly.resetsAt,
         } : {}),
         ...(quota && quotaSnapshot ? {
-          quotaSource: "agy --print /usage",
+          quotaSource: "Antigravity quota summary API",
           quotaFetchedAt: new Date(quotaSnapshot.fetchedAt).toISOString(),
         } : {}),
       },

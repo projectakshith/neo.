@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
-import os from "node:os";
-import path from "node:path";
+import { config } from "../config.js";
+import { TokenManager } from "./tokenManager.js";
 
 export interface AntigravityQuotaWindow {
   remainingPercent: number;
@@ -13,65 +12,92 @@ export interface AntigravityQuotaSnapshot {
   fetchedAt: number;
 }
 
-type QuotaWindowName = "weekly" | "fiveHour";
-type QuotaGroups = Record<"gemini" | "claudeGpt", Partial<Record<QuotaWindowName, AntigravityQuotaWindow>>>;
+interface QuotaApiBucket {
+  displayName?: unknown;
+  window?: unknown;
+  remainingFraction?: unknown;
+  resetTime?: unknown;
+  disabled?: unknown;
+}
 
-export function parseAntigravityUsage(text: string, fetchedAt = Date.now()): AntigravityQuotaSnapshot | null {
-  const groups: QuotaGroups = { gemini: {}, claudeGpt: {} };
-  for (const line of text.split(/\r?\n/)) {
-    const [group, label, percentText, resetsAt] = line.trim().split("\t");
-    const window: QuotaWindowName | null = label === "Weekly Limit Remaining"
-      ? "weekly"
-      : label === "Five Hour Limit Remaining" ? "fiveHour" : null;
-    const match = percentText?.trim().match(/^(\d+(?:\.\d+)?)%?$/);
-    const percent = match ? Number(match[1]) : NaN;
-    if (!group || !window || !Number.isFinite(percent) || percent < 0 || percent > 100) continue;
-    const reset = new Date(resetsAt ?? "");
-    if (!Number.isFinite(reset.getTime())) continue;
-    const key = group === "Gemini Models"
-      ? "gemini"
-      : group === "Claude and GPT models" ? "claudeGpt" : null;
-    if (!key) continue;
-    groups[key] ??= {};
-    groups[key][window] = { remainingPercent: percent, resetsAt: reset.toISOString() };
+interface QuotaApiGroup {
+  displayName?: unknown;
+  buckets?: unknown;
+}
+
+interface QuotaApiResponse {
+  groups?: unknown;
+  buckets?: unknown;
+}
+
+export function parseAntigravityQuotaResponse(
+  value: unknown,
+  fetchedAt = Date.now()
+): AntigravityQuotaSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const result: AntigravityQuotaSnapshot = { fetchedAt };
+  const apiResponse = value as QuotaApiResponse;
+  const inputGroups = apiResponse.groups;
+  if (Array.isArray(inputGroups)) for (const rawGroup of inputGroups) {
+    if (!rawGroup || typeof rawGroup !== "object") continue;
+    const group = rawGroup as QuotaApiGroup;
+    const name = typeof group.displayName === "string" ? group.displayName : "";
+    const key = name === "Gemini Models" ? "gemini" : name === "Claude and GPT models" ? "claudeGpt" : null;
+    if (!key || !Array.isArray(group.buckets)) continue;
+    const parsed: NonNullable<AntigravityQuotaSnapshot["gemini"]> = {};
+    for (const rawBucket of group.buckets) {
+      if (!rawBucket || typeof rawBucket !== "object") continue;
+      const bucket = rawBucket as QuotaApiBucket;
+      if (bucket.disabled === true || typeof bucket.remainingFraction !== "number" ||
+          !Number.isFinite(bucket.remainingFraction) || bucket.remainingFraction < 0 || bucket.remainingFraction > 1 ||
+          typeof bucket.resetTime !== "string" || !Number.isFinite(Date.parse(bucket.resetTime))) continue;
+      const window = bucket.window === "weekly" ? "weekly" : bucket.window === "5h" ? "fiveHour" : null;
+      if (!window) continue;
+      parsed[window] = {
+        remainingPercent: bucket.remainingFraction * 100,
+        resetsAt: new Date(bucket.resetTime).toISOString(),
+      };
+    }
+    if (Object.keys(parsed).length) result[key] = parsed;
   }
-  if (!Object.keys(groups.gemini).length && !Object.keys(groups.claudeGpt).length) return null;
-  return {
-    ...(Object.keys(groups.gemini).length ? { gemini: groups.gemini } : {}),
-    ...(Object.keys(groups.claudeGpt).length ? { claudeGpt: groups.claudeGpt } : {}),
-    fetchedAt,
-  };
-}
 
-function runAgyUsage(binary: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(binary, ["--print", "/usage"], {
-      timeout: 20_000,
-      maxBuffer: 64 * 1024,
-      encoding: "utf8",
-    }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
-    });
-  });
-}
-
-async function readAgyUsage(): Promise<string> {
-  const configured = process.env.AGY_BIN?.trim();
-  const candidates = configured
-    ? [configured]
-    : ["agy", path.join(os.homedir(), ".local", "bin", "agy")];
-  let lastError: unknown;
-  for (const binary of [...new Set(candidates)]) {
-    try {
-      return await runAgyUsage(binary);
-    } catch (error) {
-      lastError = error;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "EACCES") throw error;
+  if (Array.isArray(apiResponse.buckets)) {
+    const geminiBuckets = apiResponse.buckets.filter((bucket): bucket is QuotaApiBucket & { modelId: string } =>
+      Boolean(bucket && typeof bucket === "object" && typeof (bucket as { modelId?: unknown }).modelId === "string" &&
+        (bucket as { modelId: string }).modelId.startsWith("gemini-")));
+    const valid = geminiBuckets.filter((bucket) => typeof bucket.remainingFraction === "number" &&
+      Number.isFinite(bucket.remainingFraction) && bucket.remainingFraction >= 0 && bucket.remainingFraction <= 1 &&
+      typeof bucket.resetTime === "string" && Number.isFinite(Date.parse(bucket.resetTime)));
+    if (valid.length) {
+      const current = result.gemini ?? {};
+      current.fiveHour = {
+        remainingPercent: Math.min(...valid.map((bucket) => bucket.remainingFraction as number)) * 100,
+        resetsAt: new Date(valid[0].resetTime as string).toISOString(),
+      };
+      result.gemini = current;
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("Antigravity CLI was not found.");
+
+  return result.gemini || result.claudeGpt ? result : null;
+}
+
+async function fetchQuotaSummary(): Promise<unknown> {
+  const accessToken = await TokenManager.getAccessToken();
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    "Content-Type": "application/json",
+    "User-Agent": config.antigravity.userAgent,
+  };
+  const body = JSON.stringify({ project: config.antigravity.projectId });
+  const [quotaResponse, summaryResponse] = await Promise.all([
+    fetch(`${config.antigravity.endpoint}/v1internal:retrieveUserQuota`, { method: "POST", headers, body }),
+    fetch(`${config.antigravity.endpoint}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers, body }),
+  ]);
+  if (!quotaResponse.ok) throw new Error(`Antigravity quota request failed (${quotaResponse.status})`);
+  const quota = await quotaResponse.json() as QuotaApiResponse;
+  if (!summaryResponse.ok) return quota;
+  const summary = await summaryResponse.json() as QuotaApiResponse;
+  return { ...quota, ...summary };
 }
 
 export class AntigravityQuotaCache {
@@ -80,7 +106,7 @@ export class AntigravityQuotaCache {
   private inFlight: Promise<void> | null = null;
 
   constructor(
-    private readonly readUsage: () => Promise<string> = readAgyUsage,
+    private readonly readSummary: () => Promise<unknown> = fetchQuotaSummary,
     private readonly now: () => number = Date.now,
     private readonly refreshMs = 60_000
   ) {}
@@ -93,9 +119,9 @@ export class AntigravityQuotaCache {
   public refresh(): Promise<void> {
     if (this.inFlight) return this.inFlight;
     this.lastAttemptAt = this.now();
-    this.inFlight = this.readUsage()
-      .then((text) => {
-        const parsed = parseAntigravityUsage(text, this.now());
+    this.inFlight = this.readSummary()
+      .then((data) => {
+        const parsed = parseAntigravityQuotaResponse(data, this.now());
         if (parsed) this.snapshot = parsed;
       })
       .catch(() => undefined)

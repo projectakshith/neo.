@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process";
 import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
-import { claudeQuotaCache } from "../claudeQuota.js";
+import { antigravityQuotaCache } from "../antigravityQuota.js";
 
 interface ClaudeKeychainPayload {
   claudeAiOauth: {
@@ -140,7 +140,7 @@ export class ClaudeAuthProvider implements AuthProvider {
       };
     }
 
-    const cliQuota = claudeQuotaCache.getCached();
+    const agQuota = antigravityQuotaCache.getCached()?.claudeGpt;
 
     let email = creds.email;
     let orgName = "Personal Organization";
@@ -181,15 +181,7 @@ export class ClaudeAuthProvider implements AuthProvider {
     };
 
     const headerLimits = ClaudeAuthProvider.cachedRateLimits;
-    const cliIsNewer = Boolean(cliQuota && ClaudeAuthProvider.lastRateLimitsProbe < cliQuota.fetchedAt);
-    if (cliIsNewer && cliQuota) {
-      details.fiveHourUsedPercent = `${cliQuota.fiveHourUsedPercent}%`;
-      details.weeklyUsedPercent = `${cliQuota.weeklyUsedPercent}%`;
-      if (cliQuota.fiveHourReset) details.fiveHourResetsAt = cliQuota.fiveHourReset;
-      if (cliQuota.weeklyReset) details.weeklyResetsAt = cliQuota.weeklyReset;
-      details.quotaSource = "claude --print /usage";
-      details.quotaFetchedAt = new Date(cliQuota.fetchedAt).toISOString();
-    } else if (headerLimits) {
+    if (headerLimits) {
       if (headerLimits.fiveHour) {
         details.fiveHourUsedPercent = `${headerLimits.fiveHour.usedPercent}%`;
         details.fiveHourResetsAt = new Date(
@@ -203,6 +195,17 @@ export class ClaudeAuthProvider implements AuthProvider {
         ).toLocaleDateString();
       }
       details.quotaSource = "Claude inference response headers";
+    }
+    if (agQuota) {
+      if (!headerLimits?.fiveHour && agQuota.fiveHour) {
+        details.fiveHourUsedPercent = `${Math.round(100 - agQuota.fiveHour.remainingPercent)}%`;
+        details.fiveHourResetsAt = agQuota.fiveHour.resetsAt;
+      }
+      if (!headerLimits?.weekly && agQuota.weekly) {
+        details.weeklyUsedPercent = `${Math.round(100 - agQuota.weekly.remainingPercent)}%`;
+        details.weeklyResetsAt = agQuota.weekly.resetsAt;
+      }
+      details.quotaSource = "Antigravity quota summary API";
     }
 
     return {
