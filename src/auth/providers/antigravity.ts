@@ -2,6 +2,7 @@ import { config } from "../../config.js";
 import { TokenManager } from "../tokenManager.js";
 import { deleteGenericPassword } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
+import { antigravityQuotaCache } from "../antigravityQuota.js";
 
 export class AntigravityAuthProvider implements AuthProvider {
   public readonly id = "antigravity";
@@ -12,6 +13,10 @@ export class AntigravityAuthProvider implements AuthProvider {
 
   public async getStatus(): Promise<AuthStatus> {
     const info = TokenManager.getAuthInfo();
+    const quotaSnapshot = info.authenticated ? antigravityQuotaCache.getCached() : null;
+    const quota = quotaSnapshot?.gemini;
+    const fiveHour = quota?.fiveHour;
+    const weekly = quota?.weekly;
     return {
       provider: this.id,
       name: this.name,
@@ -22,6 +27,18 @@ export class AntigravityAuthProvider implements AuthProvider {
       details: {
         service: info.service,
         account: info.account,
+        ...(fiveHour ? {
+          fiveHourUsedPercent: `${Math.round(100 - fiveHour.remainingPercent)}%`,
+          fiveHourResetsAt: fiveHour.resetsAt,
+        } : {}),
+        ...(weekly ? {
+          weeklyUsedPercent: `${Math.round(100 - weekly.remainingPercent)}%`,
+          weeklyResetsAt: weekly.resetsAt,
+        } : {}),
+        ...(quota && quotaSnapshot ? {
+          quotaSource: "agy --print /usage",
+          quotaFetchedAt: new Date(quotaSnapshot.fetchedAt).toISOString(),
+        } : {}),
       },
       error: info.authenticated ? undefined : "No Google Cloud credentials in macOS Keychain",
     };
