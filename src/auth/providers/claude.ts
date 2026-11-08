@@ -149,10 +149,10 @@ export class ClaudeAuthProvider implements AuthProvider {
     /* Query bootstrap endpoint for account metadata */
     try {
       const resp = await fetch(`${config.claude.baseUrl}/api/claude_cli/bootstrap`, {
-        method: "POST",
         headers: {
-          "Content-Type": "application/json",
           "anthropic-version": "2023-06-01",
+          "anthropic-beta": "oauth-2025-04-20",
+          "User-Agent": "claude-cli/1.0.0 (external, cli)",
           Authorization: `Bearer ${creds.accessToken}`,
         },
       });
@@ -224,10 +224,10 @@ export class ClaudeAuthProvider implements AuthProvider {
       let orgType = "claude_pro";
       try {
         const resp = await fetch(`${config.claude.baseUrl}/api/claude_cli/bootstrap`, {
-          method: "POST",
           headers: {
-            "Content-Type": "application/json",
             "anthropic-version": "2023-06-01",
+          "anthropic-beta": "oauth-2025-04-20",
+          "User-Agent": "claude-cli/1.0.0 (external, cli)",
             Authorization: `Bearer ${token}`,
           },
         });

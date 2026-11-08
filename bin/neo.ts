@@ -31,7 +31,7 @@ if (process.argv.includes("auth") || process.argv.includes("status") || process.
       ? "API key configured"
       : status.identity;
     const state = status.authenticated ? identity || "Ready" : status.error || "Not configured";
-    console.log(`  ${icon} ${pc.white(status.name)} — ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
+    console.log(`  ${icon} ${pc.white(status.name.padEnd(32))}  ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
   }
   process.exit(0);
 }
@@ -84,7 +84,7 @@ server.listen(config.port, config.host, () => {
           ? "API key configured"
           : status.identity;
         const state = status.authenticated ? identity || "Ready" : status.error || "Not configured";
-        console.log(`  ${icon} ${pc.white(status.name)} — ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
+        console.log(`  ${icon} ${pc.white(status.name.padEnd(32))}  ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
       }
       console.log(`\n${pc.dim("Endpoints")}`);
       console.log(`  ${pc.cyan("GET")}  /health`);

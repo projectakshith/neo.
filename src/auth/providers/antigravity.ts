@@ -13,6 +13,21 @@ export class AntigravityAuthProvider implements AuthProvider {
 
   public async getStatus(): Promise<AuthStatus> {
     const info = TokenManager.getAuthInfo();
+    let email = info.email;
+    if (info.authenticated && !email) {
+      try {
+        const accessToken = await TokenManager.getAccessToken();
+        const response = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (response.ok) {
+          const profile = (await response.json()) as { email?: string };
+          email = profile.email;
+        }
+      } catch {
+        // Account identity is optional; keep authentication status available offline.
+      }
+    }
     const quotaSnapshot = info.authenticated ? antigravityQuotaCache.getCached() : null;
     const quota = quotaSnapshot?.gemini;
     const fiveHour = quota?.fiveHour;
@@ -22,7 +37,7 @@ export class AntigravityAuthProvider implements AuthProvider {
       name: this.name,
       authType: this.authType,
       authenticated: info.authenticated,
-      identity: info.email,
+      identity: email,
       expiry: info.expiry,
       details: {
         service: info.service,
