@@ -1,98 +1,115 @@
 #!/usr/bin/env node
 import pc from "picocolors";
 import { config } from "../src/config.js";
-import { createServer } from "../src/server.js";
+import { logger } from "../src/logging/logger.js";
 
-const banner = `
-${pc.green("┌────────────────────────────────────────────────────────┐")}
-${pc.green("│")}  ${pc.bold(pc.white("N E O"))}  ${pc.dim("— Universal Proxy & Protocol Router")}           ${pc.green("│")}
-${pc.green("│")}  ${pc.dim("The Matrix Personal Intelligence Ecosystem")}             ${pc.green("│")}
-${pc.green("└────────────────────────────────────────────────────────┘")}
-`;
+process.on("warning", (warning) => {
+  logger.warn("runtime.warning", { name: warning.name, message: warning.message });
+});
 
-console.log(banner);
+const bannerWidth = 56;
+const bannerLine = (plain: string, styled = plain) =>
+  `${pc.green("│")} ${styled}${" ".repeat(Math.max(0, bannerWidth - plain.length - 1))}${pc.green("│")}`;
+console.log([
+  pc.green(`┌${"─".repeat(bannerWidth)}┐`),
+  bannerLine("N E O", pc.bold(pc.white("N E O"))),
+  bannerLine("OpenAI-compatible API gateway", pc.dim("OpenAI-compatible API gateway")),
+  pc.green(`└${"─".repeat(bannerWidth)}┘`),
+].join("\n"));
 
-/* Handle 'neo auth' or 'neo status' subcommand */
+const { createServer } = await import("../src/server.js");
+
+/* Handle `neo auth`, `neo status`, and `neo whoami`. */
 if (process.argv.includes("auth") || process.argv.includes("status") || process.argv.includes("whoami")) {
   const { authRegistry } = await import("../src/auth/registry.js");
   const statuses = await authRegistry.getAllStatuses();
-  console.log(`${pc.bold("Provider Authentication Status:")}\n`);
-  for (const s of statuses) {
-    const icon = s.authenticated ? pc.green("●") : pc.yellow("○");
-    const statusText = s.authenticated ? pc.green("Active") : pc.dim(s.error || "Not configured");
-    console.log(`  ${icon} ${pc.bold(s.name)}: ${statusText}`);
-    if (s.identity) console.log(`    ${pc.dim("Identity:")} ${pc.cyan(s.identity)}`);
-    if (s.expiry) console.log(`    ${pc.dim("Expiry:")}   ${s.expiry}`);
+  console.log("Provider status\n");
+  for (const status of statuses) {
+    const state = status.authenticated ? "Ready" : status.error || "Not configured";
+    console.log(`  ${status.provider.padEnd(16)} ${state}`);
+    if (status.identity) console.log(`  ${"".padEnd(16)} ${status.identity}`);
   }
-  console.log();
   process.exit(0);
 }
 
-/* Handle 'neo login' subcommand */
+/* Handle `neo login [provider]`. */
 if (process.argv.includes("login")) {
-  const loginIdx = process.argv.indexOf("login");
-  const targetProvider = process.argv[loginIdx + 1] || "antigravity";
-  const extraArg = process.argv[loginIdx + 2];
-
+  const loginIndex = process.argv.indexOf("login");
+  const provider = process.argv[loginIndex + 1] || "antigravity";
+  const extraArg = process.argv[loginIndex + 2];
   const { authRegistry } = await import("../src/auth/registry.js");
-  console.log(`${pc.green("●")} Authenticating provider: ${pc.bold(targetProvider)}...`);
+  logger.info("auth.login.started", { provider });
 
   try {
-    const opts: Record<string, unknown> = {};
-    if (targetProvider === "openrouter" && extraArg) {
-      opts.apiKey = extraArg;
-    } else if (targetProvider === "local" && extraArg) {
-      opts.baseUrl = extraArg;
-    }
+    const options: Record<string, unknown> = {};
+    if (provider === "openrouter" && extraArg) options.apiKey = extraArg;
+    else if (provider === "local" && extraArg) options.baseUrl = extraArg;
 
-    const result = await authRegistry.login(targetProvider, opts);
-    console.log(`${pc.green("✔")} Successfully authenticated ${pc.bold(targetProvider)}!`);
-    if (result.identity) {
-      console.log(`  ${pc.dim("Identity:")} ${pc.cyan(result.identity)}`);
-    }
+    const result = await authRegistry.login(provider, options);
+    logger.info("auth.login.completed", { provider });
+    console.log(`Authentication completed for ${provider}.`);
+    if (result.identity) console.log(`Account: ${result.identity}`);
     process.exit(0);
-  } catch (err: unknown) {
-    console.error(`${pc.red("✖")} Login failed: ${err instanceof Error ? err.message : String(err)}`);
+  } catch (error: unknown) {
+    logger.error("auth.login.failed", {
+      provider,
+      error: error instanceof Error ? error.message : String(error),
+    });
     process.exit(1);
   }
 }
 
 const server = createServer();
+const address = `http://${config.host}:${config.port}`;
 
-server.listen(config.port, config.host, async () => {
-  const { authRegistry } = await import("../src/auth/registry.js");
-  const statuses = await authRegistry.getAllStatuses();
-
-  console.log(
-    `${pc.green("●")} Neo proxy router listening on ${pc.bold(pc.cyan(`http://${config.host}:${config.port}`))}`
-  );
-  console.log(`  ${pc.dim("Default Model:")}   ${pc.white(config.defaultModel)}`);
-
-  for (const s of statuses) {
-    const icon = s.authenticated ? pc.green("●") : pc.dim("○");
-    const label = `${s.name}:`.padEnd(20);
-    const detail = s.authenticated
-      ? pc.green(s.identity || "Active")
-      : pc.dim(s.error || "Not configured");
-    console.log(`  ${pc.dim(label)} ${icon} ${detail}`);
-  }
-
-  console.log(`\n${pc.dim("Endpoints ready:")}`);
-  console.log(`  ${pc.cyan("GET")}  /health`);
-  console.log(`  ${pc.cyan("GET")}  /v1/models`);
-  console.log(`  ${pc.cyan("GET")}  /v1/auth/providers`);
-  console.log(`  ${pc.cyan("GET")}  /v1/auth/status`);
-  console.log(`  ${pc.cyan("POST")} /v1/auth/login`);
-  console.log(`  ${pc.cyan("POST")} /v1/chat/completions\n`);
+server.on("error", (error) => {
+  logger.error("server.error", { address, error: error.message });
+  process.exitCode = 1;
 });
 
-/* Graceful shutdown */
-function shutdown() {
-  console.log(`\n${pc.yellow("Shutting down Neo proxy router...")}`);
-  server.close(() => {
-    process.exit(0);
+server.listen(config.port, config.host, () => {
+  void import("../src/auth/registry.js")
+    .then(({ authRegistry }) => authRegistry.getAllStatuses())
+    .then((statuses) => {
+      console.log(`\n${pc.green("✓")} Neo API gateway listening on ${pc.bold(pc.cyan(address))}`);
+      console.log(`  ${pc.dim("Default model:")} ${pc.white(config.defaultModel)}`);
+      console.log(`\n${pc.dim("Providers")}`);
+      for (const status of statuses) {
+        const icon = status.authenticated ? pc.green("✓") : pc.yellow("!");
+        const label = status.name.padEnd(30);
+        const state = status.authenticated ? pc.green("Ready") : pc.yellow(status.error || "Not configured");
+        console.log(`  ${icon} ${label} ${state}`);
+      }
+      console.log(`\n${pc.dim("Endpoints")}`);
+      console.log(`  ${pc.cyan("GET")}  /health`);
+      console.log(`  ${pc.cyan("GET")}  /v1/models`);
+      console.log(`  ${pc.cyan("GET")}  /v1/auth/providers`);
+      console.log(`  ${pc.cyan("GET")}  /v1/auth/status`);
+      console.log(`  ${pc.cyan("POST")} /v1/auth/login`);
+      console.log(`  ${pc.cyan("POST")} /v1/auth/logout`);
+      console.log(`  ${pc.cyan("POST")} /v1/chat/completions\n`);
+    })
+    .catch((error: unknown) => {
+      logger.error("provider.status_check_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+});
+
+let shuttingDown = false;
+function shutdown(signal: NodeJS.Signals) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info("server.shutdown.started", { signal });
+  server.close((error) => {
+    if (error) {
+      logger.error("server.shutdown.failed", { error: error.message });
+      process.exitCode = 1;
+      return;
+    }
+    logger.info("server.stopped");
   });
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

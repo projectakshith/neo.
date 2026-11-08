@@ -21,8 +21,11 @@ describe("Neo HTTP Server", () => {
   });
 
   it("responds to GET /health with 200 and json", async () => {
-    const res = await fetch(`http://127.0.0.1:${testPort}/health`);
+    const res = await fetch(`http://127.0.0.1:${testPort}/health`, {
+      headers: { "x-request-id": "server-test-request" },
+    });
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-request-id"), "server-test-request");
     const body = (await res.json()) as any;
     assert.equal(body.status, "ok");
     assert.equal(body.service, "neo");

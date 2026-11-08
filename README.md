@@ -1,8 +1,8 @@
 # Neo
 
-> **The One.** Universal Proxy & Protocol Router for The Matrix Ecosystem.
+An OpenAI-compatible API gateway for hosted and local model providers.
 
-A lightweight, high-performance protocol proxy and model router that translates OpenAI-compatible requests (`/v1/chat/completions`) and streams them seamlessly across:
+Neo routes OpenAI-compatible chat completion requests (`/v1/chat/completions`) to supported providers and returns streaming or unary responses:
 
 * **Antigravity**: Direct connection to Google's internal Cloud Code Private API (`daily-cloudcode-pa.googleapis.com` / `cloudcode-pa.googleapis.com`) serving **Claude Opus 4.6 (Thinking)**, **Claude Sonnet 4.6**, and **Gemini 3.8 Flash** without wrapping the `agy` CLI binary.
 * **Local Models**: Direct streaming proxy to local Ollama instances (`http://127.0.0.1:11434`).
@@ -25,6 +25,8 @@ npm start
 ```
 
 Default listen address: `http://127.0.0.1:8787`
+
+Logs use colored, structured key-value lines with request IDs, status codes, and durations. Set `NEO_LOG_LEVEL=debug|info|warn|error` to change the log threshold; the default is `info`. Set `NEO_LOG_FORMAT=json` for JSON Lines output.
 
 ### API Endpoints
 

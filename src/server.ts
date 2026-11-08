@@ -1,13 +1,41 @@
 import http from "node:http";
-import pc from "picocolors";
+import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { Router } from "./adapters/router.js";
+import { logger, type LogFields } from "./logging/logger.js";
 import type { ChatCompletionRequest } from "./adapters/types.js";
 
 export function createServer(): http.Server {
   const router = new Router();
 
-  const server = http.createServer(async (req, res) => {
+  const handleRequest = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const requestId = getRequestId(req.headers["x-request-id"]);
+    const startedAt = Date.now();
+    const requestFields: LogFields = {
+      request_id: requestId,
+      method: req.method || "UNKNOWN",
+      path: safePath(req.url),
+    };
+    const operationFields: LogFields = {};
+    const logRequest = req.method !== "OPTIONS";
+    res.setHeader("X-Request-ID", requestId);
+    if (logRequest) {
+      res.once("finish", () => {
+        const fields: LogFields = {
+          ...requestFields,
+          ...operationFields,
+          status: res.statusCode,
+          duration_ms: Date.now() - startedAt,
+        };
+        if (res.statusCode >= 500) logger.error("http.request.completed", fields);
+        else if (res.statusCode >= 400) logger.warn("http.request.completed", fields);
+        else logger.info("http.request.completed", fields);
+      });
+      res.once("close", () => {
+        if (!res.writableEnded) logger.warn("http.request.aborted", requestFields);
+      });
+    }
+
     /* Set CORS headers for all requests */
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -29,7 +57,6 @@ export function createServer(): http.Server {
         JSON.stringify({
           status: "ok",
           service: "neo",
-          role: "Universal Proxy & Protocol Router",
           version: "0.1.0",
         })
       );
@@ -114,6 +141,8 @@ export function createServer(): http.Server {
         parsedUrl.searchParams.get("provider") ||
         "antigravity"
       ).toLowerCase();
+      operationFields.provider = providerId;
+      operationFields.provider = providerId;
 
       try {
         const { authRegistry } = await import("./auth/registry.js");
@@ -205,6 +234,10 @@ export function createServer(): http.Server {
         const model = requestBody.model || config.defaultModel;
         requestBody.model = model;
         const adapter = router.resolveAdapter(model);
+        const isStream = requestBody.stream !== false;
+        operationFields.model = model;
+        operationFields.provider = adapter.name;
+        operationFields.stream = isStream;
 
         /* Pre-flight check: verify required credentials before starting request */
         if (adapter.name === "cloud") {
@@ -250,11 +283,6 @@ export function createServer(): http.Server {
           }
         }
 
-        const isStream = requestBody.stream !== false;
-        console.log(
-          `${pc.dim(new Date().toLocaleTimeString())} ${pc.green("POST")} /v1/chat/completions ${pc.cyan(model)} ${pc.dim(`[${adapter.name}]`)} ${isStream ? pc.magenta("stream") : pc.yellow("unary")}`
-        );
-
         /* Handle client disconnection */
         const ac = new AbortController();
         res.on("close", () => {
@@ -284,7 +312,14 @@ export function createServer(): http.Server {
             res.end();
           } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            console.error(pc.red(`Streaming error [${adapter.name}]:`), message);
+            logger.error("upstream.request_failed", {
+              request_id: requestId,
+              provider: adapter.name,
+              model,
+              mode: "stream",
+              error_type: err instanceof Error ? err.name : "UnknownError",
+              error: message,
+            });
             if (!res.headersSent) {
               res.writeHead(500, { "Content-Type": "application/json" });
               res.end(JSON.stringify({ error: { message, type: "upstream_error" } }));
@@ -302,7 +337,14 @@ export function createServer(): http.Server {
             res.end(JSON.stringify(unaryResponse));
           } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
-            console.error(pc.red(`Unary error [${adapter.name}]:`), message);
+            logger.error("upstream.request_failed", {
+              request_id: requestId,
+              provider: adapter.name,
+              model,
+              mode: "unary",
+              error_type: err instanceof Error ? err.name : "UnknownError",
+              error: message,
+            });
             res.writeHead(500, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: { message, type: "upstream_error" } }));
           }
@@ -314,7 +356,39 @@ export function createServer(): http.Server {
     /* 404 for any other path */
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: `Route not found: ${pathname}` } }));
+  };
+
+  const server = http.createServer((req, res) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      logger.error("http.request.handler_failed", {
+        request_id: res.getHeader("X-Request-ID"),
+        method: req.method || "UNKNOWN",
+        path: safePath(req.url),
+        error_type: error instanceof Error ? error.name : "UnknownError",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Internal server error", type: "internal_error" } }));
+      } else {
+        res.destroy();
+      }
+    });
   });
 
   return server;
+}
+
+function getRequestId(value: string | string[] | undefined): string {
+  const candidate = Array.isArray(value) ? value[0] : value;
+  return candidate && /^[A-Za-z0-9._:-]{1,128}$/.test(candidate) ? candidate : randomUUID();
+}
+
+function safePath(url: string | undefined): string {
+  if (!url) return "/";
+  try {
+    return new URL(url, "http://localhost").pathname.slice(0, 300) || "/";
+  } catch {
+    return "/";
+  }
 }
