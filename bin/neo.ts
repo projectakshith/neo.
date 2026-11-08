@@ -4,6 +4,7 @@ import { config } from "../src/config.js";
 import { logger } from "../src/logging/logger.js";
 
 process.on("warning", (warning) => {
+  if (warning.name === "ExperimentalWarning" && /SQLite is an experimental feature/i.test(warning.message)) return;
   logger.warn("runtime.warning", { name: warning.name, message: warning.message });
 });
 
@@ -25,9 +26,12 @@ if (process.argv.includes("auth") || process.argv.includes("status") || process.
   const statuses = await authRegistry.getAllStatuses();
   console.log("Provider status\n");
   for (const status of statuses) {
-    const state = status.authenticated ? "Ready" : status.error || "Not configured";
-    console.log(`  ${status.provider.padEnd(16)} ${state}`);
-    if (status.identity) console.log(`  ${"".padEnd(16)} ${status.identity}`);
+    const icon = status.authenticated ? pc.green("✓") : pc.yellow("!");
+    const identity = status.provider === "openrouter" && status.authenticated
+      ? "API key configured"
+      : status.identity;
+    const state = status.authenticated ? identity || "Ready" : status.error || "Not configured";
+    console.log(`  ${icon} ${pc.white(status.name)} — ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
   }
   process.exit(0);
 }
@@ -76,9 +80,11 @@ server.listen(config.port, config.host, () => {
       console.log(`\n${pc.dim("Providers")}`);
       for (const status of statuses) {
         const icon = status.authenticated ? pc.green("✓") : pc.yellow("!");
-        const label = status.name.padEnd(30);
-        const state = status.authenticated ? pc.green("Ready") : pc.yellow(status.error || "Not configured");
-        console.log(`  ${icon} ${label} ${state}`);
+        const identity = status.provider === "openrouter" && status.authenticated
+          ? "API key configured"
+          : status.identity;
+        const state = status.authenticated ? identity || "Ready" : status.error || "Not configured";
+        console.log(`  ${icon} ${pc.white(status.name)} — ${status.authenticated ? pc.green(state) : pc.yellow(state)}`);
       }
       console.log(`\n${pc.dim("Endpoints")}`);
       console.log(`  ${pc.cyan("GET")}  /health`);
