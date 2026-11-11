@@ -13,21 +13,54 @@ export class CodexAdapter implements Adapter {
 
   public supportsModel(model: string): boolean {
     const m = model.toLowerCase();
+    const colon = m.indexOf(":");
+    const base = colon !== -1 ? m.slice(0, colon) : m;
     return (
-      m.startsWith("codex/") ||
-      m === "codex" ||
-      m.startsWith("gpt-6") ||
-      m.startsWith("gpt-5.6") ||
-      m.startsWith("gpt-5.5") ||
-      m.startsWith("gpt-5.2")
+      base.startsWith("codex/") ||
+      base === "codex" ||
+      base.startsWith("gpt-6") ||
+      base.startsWith("gpt-5.6") ||
+      base.startsWith("gpt-5.5") ||
+      base.startsWith("gpt-5.2") ||
+      base === "gpt-reserve" ||
+      (base.startsWith("gpt-") && !base.startsWith("gpt-oss-"))
     );
   }
 
-  private normalizeModel(model: string): string {
+  private normalizeModel(model: string, explicitEffort?: string): { model: string; effort: string } {
     let clean = model;
     if (clean.startsWith("codex/")) clean = clean.slice(6);
-    if (clean === "codex" || !clean) return config.codex.defaultModel;
-    return clean;
+
+    let resolvedEffort = explicitEffort;
+    const colonIndex = clean.lastIndexOf(":");
+    if (colonIndex !== -1) {
+      const suffix = clean.slice(colonIndex + 1).toLowerCase();
+      if (["low", "medium", "high", "xhigh", "max", "ultra"].includes(suffix)) {
+        resolvedEffort = suffix;
+        clean = clean.slice(0, colonIndex);
+      }
+    }
+
+    /* Trailing effort aliases like -high, -medium, -low */
+    for (const eff of ["xhigh", "high", "medium", "low", "max", "ultra"]) {
+      if (clean.endsWith(`-${eff}`)) {
+        resolvedEffort = eff;
+        clean = clean.slice(0, -eff.length - 1);
+        break;
+      }
+    }
+
+    if (clean === "codex" || !clean) clean = config.codex.defaultModel;
+
+    if (!resolvedEffort) {
+      if (["gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-5.6-sol"].includes(clean)) {
+        resolvedEffort = "low";
+      } else {
+        resolvedEffort = "medium";
+      }
+    }
+
+    return { model: clean, effort: resolvedEffort };
   }
 
   public async handleStream(
@@ -42,7 +75,8 @@ export class CodexAdapter implements Adapter {
       );
     }
 
-    const model = this.normalizeModel(req.model);
+    const inputEffort = req.reasoning_effort || req.effort || req.thinking?.effort;
+    const { model, effort } = this.normalizeModel(req.model, inputEffort);
     const sessionId = req.prompt_cache_key || randomUUID();
     const installationId = randomUUID();
 
@@ -164,7 +198,7 @@ export class CodexAdapter implements Adapter {
       tools: tools.length > 0 ? tools : undefined,
       tool_choice: tools.length > 0 ? (req.tool_choice || "auto") : undefined,
       parallel_tool_calls: tools.length > 0 ? true : undefined,
-      reasoning: { effort: "medium", summary: "auto" },
+      reasoning: { effort, summary: "auto" },
       store: false,
       stream: true,
       prompt_cache_key: req.prompt_cache_key,
@@ -189,7 +223,17 @@ export class CodexAdapter implements Adapter {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Codex upstream error (${res.status}): ${errText}`);
+      let errMsg = `Codex upstream error (${res.status}): ${errText}`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed.error?.type === "usage_limit_reached" && parsed.error?.resets_at) {
+          const resetTime = new Date(parsed.error.resets_at * 1000).toLocaleTimeString();
+          errMsg = `Codex usage limit reached for ${parsed.error.plan_type || "plus"} plan (resets at ${resetTime}).`;
+        } else if (parsed.error?.message) {
+          errMsg = `Codex upstream error (${res.status}): ${parsed.error.message}`;
+        }
+      } catch {}
+      throw new Error(errMsg);
     }
 
     if (!res.body) {
@@ -240,6 +284,52 @@ export class CodexAdapter implements Adapter {
                 ],
               };
               onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+            }
+
+            /* Reasoning / thinking delta */
+            if (
+              (eventType === "response.reasoning.delta" ||
+                eventType === "response.reasoning_text.delta" ||
+                eventType === "response.thought.delta") &&
+              data.delta
+            ) {
+              const chunk = {
+                id: completionId,
+                object: "chat.completion.chunk",
+                created,
+                model,
+                choices: [
+                  {
+                    index: 0,
+                    delta: { reasoning_content: data.delta },
+                    finish_reason: null,
+                  },
+                ],
+              };
+              onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+            }
+
+            /* Reasoning output item with summaries */
+            if (
+              (eventType === "response.output_item.added" || eventType === "response.output_item.done") &&
+              data.item?.type === "reasoning"
+            ) {
+              const summary = data.item.summary;
+              if (Array.isArray(summary)) {
+                for (const part of summary) {
+                  const txt = part?.text || part?.summary_text || (typeof part === "string" ? part : "");
+                  if (txt) {
+                    const chunk = {
+                      id: completionId,
+                      object: "chat.completion.chunk",
+                      created,
+                      model,
+                      choices: [{ index: 0, delta: { reasoning_content: txt }, finish_reason: null }],
+                    };
+                    onChunk(`data: ${JSON.stringify(chunk)}\n\n`);
+                  }
+                }
+              }
             }
 
             /* Tool call output item started */
@@ -464,6 +554,12 @@ export class CodexAdapter implements Adapter {
                   completion_tokens: u.output_tokens || 0,
                   total_tokens: u.total_tokens || 0,
                   reported: typeof u.input_tokens === "number" && typeof u.output_tokens === "number",
+                  prompt_tokens_details: {
+                    cached_tokens: u.input_tokens_details?.cached_tokens || 0,
+                  },
+                  completion_tokens_details: {
+                    reasoning_tokens: u.output_tokens_details?.reasoning_tokens || 0,
+                  },
                   cached_input_tokens: u.input_tokens_details?.cached_tokens,
                   reasoning_tokens: u.output_tokens_details?.reasoning_tokens,
                 };
@@ -490,12 +586,13 @@ export class CodexAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     let fullContent = "";
+    let fullReasoning = "";
     const toolCalls: Array<{
       id: string;
       type: "function";
       function: { name: string; arguments: string };
     }> = [];
-    let usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined;
+    let usage: Record<string, unknown> | undefined;
 
     await this.handleStream(
       req,
@@ -509,6 +606,9 @@ export class CodexAdapter implements Adapter {
             const delta = data.choices?.[0]?.delta;
             if (delta?.content) {
               fullContent += delta.content;
+            }
+            if (delta?.reasoning_content) {
+              fullReasoning += delta.reasoning_content;
             }
             if (delta?.tool_calls) {
               for (const tc of delta.tool_calls) {
@@ -549,6 +649,7 @@ export class CodexAdapter implements Adapter {
           message: {
             role: "assistant",
             content: fullContent || null,
+            ...(fullReasoning ? { reasoning_content: fullReasoning } : {}),
             tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
           },
           finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop",

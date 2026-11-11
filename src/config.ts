@@ -74,8 +74,8 @@ export const config: NeoConfig = {
   antigravity: {
     endpoint: process.env.AGY_ENDPOINT || "https://daily-cloudcode-pa.googleapis.com",
     projectId: process.env.AGY_PROJECT_ID || "default-cli-project",
-    userAgent: "antigravity/0.22.5",
-    quotaUserAgent: process.env.AGY_QUOTA_USER_AGENT || "antigravity/hub/2.24.0",
+    userAgent: process.env.AGY_USER_AGENT || "antigravity/2.24.0",
+    quotaUserAgent: process.env.AGY_QUOTA_USER_AGENT || "antigravity/2.24.0",
     keychainService: "gemini",
     keychainAccount: "antigravity",
     clientId: process.env.AGY_CLIENT_ID || "",
@@ -104,13 +104,13 @@ export const config: NeoConfig = {
   codex: {
     baseUrl: process.env.CODEX_APP_SERVER_CHATGPT_BASE_URL || process.env.CODEX_BASE_URL || "https://chatgpt.com/backend-api",
     authPath: process.env.CODEX_AUTH_PATH || path.join(os.homedir(), ".codex", "auth.json"),
-    defaultModel: process.env.CODEX_DEFAULT_MODEL || "gpt-6-sol",
+    defaultModel: process.env.CODEX_DEFAULT_MODEL || "gpt-6-astra",
   },
   claude: {
     baseUrl: process.env.CLAUDE_BASE_URL || "https://api.anthropic.com",
     tokenUrl: "https://platform.claude.com/v1/oauth/token",
     clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
     keychainService: "Claude Code-credentials",
-    defaultModel: process.env.CLAUDE_DEFAULT_MODEL || "claude-sonnet-5",
+    defaultModel: process.env.CLAUDE_DEFAULT_MODEL || "claude-opus-5-5",
   },
 };

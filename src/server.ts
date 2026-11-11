@@ -233,11 +233,21 @@ export function createServer(): http.Server {
 
         const model = requestBody.model || config.defaultModel;
         requestBody.model = model;
+
+        /* Support reasoning effort from headers if not in body */
+        const headerEffort = req.headers["x-reasoning-effort"] || req.headers["x-effort"];
+        if (!requestBody.reasoning_effort && typeof headerEffort === "string") {
+          requestBody.reasoning_effort = headerEffort.toLowerCase();
+        }
+
         const adapter = router.resolveAdapter(model);
         const isStream = requestBody.stream !== false;
         operationFields.model = model;
         operationFields.provider = adapter.name;
         operationFields.stream = isStream;
+        if (requestBody.reasoning_effort || requestBody.effort) {
+          operationFields.effort = requestBody.reasoning_effort || requestBody.effort;
+        }
 
         /* Pre-flight check: verify required credentials before starting request */
         if (adapter.name === "cloud") {

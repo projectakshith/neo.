@@ -43,35 +43,73 @@ export class AntigravityAdapter implements Adapter {
 
   public supportsModel(model: string): boolean {
     const m = model.toLowerCase();
+    if (m.startsWith("claude/")) return false;
     return (
+      m.startsWith("agy/") ||
+      m.startsWith("antigravity/") ||
       m === "flash" ||
       m.startsWith("flash-") ||
-      m.startsWith("claude-") ||
+      m === "flash_lite" ||
       m.startsWith("gemini-") ||
       m.startsWith("gpt-oss-") ||
-      m.startsWith("agy/") ||
-      m.startsWith("antigravity/")
+      m === "claude-sonnet-4-6" ||
+      m === "claude-opus-4-6-thinking" ||
+      m === "claude-opus-4-6"
     );
   }
 
-  private normalizeModel(model: string): string {
+  private normalizeModel(model: string, explicitEffort?: string): string {
     let clean = model;
     if (clean.startsWith("agy/")) clean = clean.slice(4);
     if (clean.startsWith("antigravity/")) clean = clean.slice(12);
 
+    let resolvedEffort = explicitEffort;
+    const colonIndex = clean.lastIndexOf(":");
+    if (colonIndex !== -1) {
+      const suffix = clean.slice(colonIndex + 1).toLowerCase();
+      if (["low", "medium", "high", "xhigh", "max"].includes(suffix)) {
+        resolvedEffort = suffix;
+        clean = clean.slice(0, colonIndex);
+      }
+    }
+
+    if (clean.endsWith("-high")) {
+      resolvedEffort = "high";
+      clean = clean.slice(0, -5);
+    } else if (clean.endsWith("-medium")) {
+      resolvedEffort = "medium";
+      clean = clean.slice(0, -7);
+    } else if (clean.endsWith("-low")) {
+      resolvedEffort = "low";
+      clean = clean.slice(0, -4);
+    }
+
+    if (clean === "flash" || clean === "gemini-flash" || clean === "gemini-3.8-flash") {
+      if (resolvedEffort === "high") return "gemini-3.8-flash-high";
+      if (resolvedEffort === "medium") return "gemini-3.8-flash-medium";
+      if (resolvedEffort === "low") return "gemini-3.8-flash-low";
+      return "gemini-3.8-flash-tiered";
+    }
+
+    if (clean === "flash_lite" || clean === "flash-lite" || clean === "gemini-flash-lite") {
+      return "gemini-3.5-flash-lite";
+    }
+
     const aliases: Record<string, string> = {
-      "flash": "gemini-3.8-flash-tiered",
-      "gemini-flash": "gemini-3.8-flash-tiered",
-      "gemini-3.8-flash": "gemini-3.8-flash-tiered",
-      "gemini-3.8-flash-high": "gemini-3.8-flash-tiered",
-      "gemini-3.8-flash-low": "gemini-3.8-flash-tiered",
-      "gemini-3.8-flash-medium": "gemini-3.8-flash-tiered",
-      "gemini-3.7-flash": "gemini-3.6-flash-high",
-      "gemini-pro": "gemini-pro-agent",
-      "gemini-3.1-pro": "gemini-pro-agent",
-      "gemini-3.1-pro-high": "gemini-pro-agent",
+      "gemini-3.8-flash-high": "gemini-3.8-flash-high",
+      "gemini-3.8-flash-medium": "gemini-3.8-flash-medium",
+      "gemini-3.8-flash-low": "gemini-3.8-flash-low",
+      "gemini-3.8-flash-tiered": "gemini-3.8-flash-tiered",
+      "gemini-3-flash": "gemini-3-flash",
+      "gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
+      "gemini-pro": "gemini-3.8-flash-tiered",
       "claude-opus": "claude-opus-4-6-thinking",
+      "claude-opus-4-6": "claude-opus-4-6-thinking",
+      "claude-opus-4-6-thinking": "claude-opus-4-6-thinking",
       "claude-sonnet": "claude-sonnet-4-6",
+      "claude-sonnet-4-6": "claude-sonnet-4-6",
+      "gpt-oss-120b": "gpt-oss-120b-medium",
+      "gpt-oss-120b-medium": "gpt-oss-120b-medium",
     };
 
     return aliases[clean] || clean;
@@ -83,7 +121,8 @@ export class AntigravityAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<void> {
     const accessToken = await TokenManager.getAccessToken();
-    const model = this.normalizeModel(req.model);
+    const inputEffort = req.reasoning_effort || req.effort || req.thinking?.effort;
+    const model = this.normalizeModel(req.model, inputEffort);
     const requestId = randomUUID();
     const promptId = randomUUID();
     const trajectoryId = randomUUID();
@@ -186,7 +225,14 @@ export class AntigravityAdapter implements Adapter {
                   prompt_tokens: usageMetadata.promptTokenCount || 0,
                   completion_tokens: usageMetadata.candidatesTokenCount || 0,
                   total_tokens: usageMetadata.totalTokenCount || 0,
+                  prompt_tokens_details: {
+                    cached_tokens: usageMetadata.cachedContentTokenCount || 0,
+                  },
+                  completion_tokens_details: {
+                    reasoning_tokens: (usageMetadata as any).candidatesDetails?.reasoningTokenCount || (usageMetadata as any).reasoningTokenCount || 0,
+                  },
                   cached_input_tokens: usageMetadata.cachedContentTokenCount || 0,
+                  reasoning_tokens: (usageMetadata as any).candidatesDetails?.reasoningTokenCount || (usageMetadata as any).reasoningTokenCount || 0,
                 },
               };
               onChunk(`data: ${JSON.stringify(usageChunk)}\n\n`);

@@ -32,6 +32,13 @@ export interface ChatCompletionRequest {
   tools?: ChatTool[];
   tool_choice?: unknown;
   prompt_cache_key?: string;
+  reasoning_effort?: "low" | "medium" | "high" | "xhigh" | "max" | string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max" | string;
+  thinking?: {
+    effort?: string;
+    budget_tokens?: number;
+    type?: string;
+  };
 }
 
 export interface ChatCompletionChunkDelta {

@@ -13,23 +13,64 @@ export class ClaudeAdapter implements Adapter {
 
   public supportsModel(model: string): boolean {
     const m = model.toLowerCase();
+    if (m.startsWith("agy/") || m.startsWith("antigravity/")) return false;
+    const colon = m.indexOf(":");
+    const base = colon !== -1 ? m.slice(0, colon) : m;
+    if (base === "claude-sonnet-4-6" || base === "claude-opus-4-6-thinking" || base === "claude-opus-4-6") return false;
     return (
-      m.startsWith("claude/") ||
-      m === "claude"
+      base.startsWith("claude/") ||
+      base === "claude" ||
+      base === "opus" ||
+      base === "sonnet" ||
+      base === "haiku" ||
+      base === "fable" ||
+      base.startsWith("opus-") ||
+      base.startsWith("sonnet-") ||
+      base.startsWith("haiku-") ||
+      base.startsWith("fable-") ||
+      base.startsWith("claude-")
     );
   }
 
-  private normalizeModel(model: string): string {
-    let clean = model;
+  private normalizeModel(model: string, explicitEffort?: string): { model: string; effort?: string } {
+    let clean = model.trim().toLowerCase();
     if (clean.startsWith("claude/")) clean = clean.slice(7);
-    if (clean === "claude" || !clean) return config.claude.defaultModel;
+    clean = clean.replace(/\s+/g, "-");
+    clean = clean.replace(/(\d+)\.(\d+)/g, "$1-$2");
+
+    let resolvedEffort = explicitEffort;
+    const colonIndex = clean.lastIndexOf(":");
+    if (colonIndex !== -1) {
+      const suffix = clean.slice(colonIndex + 1).toLowerCase();
+      if (["low", "medium", "high", "xhigh", "max"].includes(suffix)) {
+        resolvedEffort = suffix;
+        clean = clean.slice(0, colonIndex);
+      }
+    }
+
+    /* Trailing effort aliases like -high, -medium, -low */
+    for (const eff of ["xhigh", "high", "medium", "low", "max"]) {
+      if (clean.endsWith(`-${eff}`) && !clean.startsWith("claude-opus-4-6")) {
+        resolvedEffort = eff;
+        clean = clean.slice(0, -eff.length - 1);
+        break;
+      }
+    }
+
+    if (clean === "claude" || !clean) return { model: config.claude.defaultModel, effort: resolvedEffort };
 
     /* Aliases */
-    if (clean === "sonnet") return "claude-sonnet-5";
-    if (clean === "opus") return "claude-opus-5-5";
-    if (clean === "haiku") return "claude-haiku-4-5";
+    if (clean === "sonnet" || clean === "claude-sonnet") return { model: "claude-sonnet-5-5", effort: resolvedEffort };
+    if (clean === "opus" || clean === "claude-opus") return { model: "claude-opus-5-5", effort: resolvedEffort };
+    if (clean === "haiku" || clean === "claude-haiku") return { model: "claude-haiku-5-5", effort: resolvedEffort };
+    if (clean === "fable" || clean === "claude-fable") return { model: "claude-fable-5-2", effort: resolvedEffort };
+    if (clean === "opus-5-5") return { model: "claude-opus-5-5", effort: resolvedEffort };
+    if (clean === "sonnet-5-5") return { model: "claude-sonnet-5-5", effort: resolvedEffort };
+    if (clean === "haiku-5-5") return { model: "claude-haiku-5-5", effort: resolvedEffort };
+    if (clean === "sonnet-4-6") return { model: "claude-sonnet-4-6", effort: resolvedEffort };
+    if (clean === "opus-4-6") return { model: "claude-opus-4-6", effort: resolvedEffort };
 
-    return clean;
+    return { model: clean, effort: resolvedEffort };
   }
 
   public convertContent(content: unknown): Array<Record<string, unknown>> | string {
@@ -165,6 +206,29 @@ export class ClaudeAdapter implements Adapter {
       }
     }
 
+    if (systemBlocks.length > 0) {
+      (systemBlocks[systemBlocks.length - 1] as any).cache_control = { type: "ephemeral" };
+    }
+
+    const userIndices = messages
+      .map((m, idx) => (m.role === "user" ? idx : -1))
+      .filter((idx) => idx !== -1);
+    if (userIndices.length > 0) {
+      const lastUserIdx = userIndices[userIndices.length - 1];
+      const targetMsg = messages[lastUserIdx];
+      if (Array.isArray(targetMsg.content) && targetMsg.content.length > 0) {
+        (targetMsg.content[targetMsg.content.length - 1] as any).cache_control = { type: "ephemeral" };
+      } else if (typeof targetMsg.content === "string") {
+        targetMsg.content = [
+          {
+            type: "text",
+            text: targetMsg.content,
+            cache_control: { type: "ephemeral" },
+          },
+        ];
+      }
+    }
+
     return { systemBlocks, messages };
   }
 
@@ -180,7 +244,8 @@ export class ClaudeAdapter implements Adapter {
       );
     }
 
-    const model = this.normalizeModel(req.model);
+    const inputEffort = req.reasoning_effort || req.effort || req.thinking?.effort;
+    const { model, effort: resolvedEffort } = this.normalizeModel(req.model, inputEffort);
     const sessionId = req.prompt_cache_key || randomUUID();
 
     const { systemBlocks, messages } = this.convertMessages(req.messages);
@@ -202,9 +267,11 @@ export class ClaudeAdapter implements Adapter {
       system: systemBlocks,
       messages,
       tools: tools && tools.length > 0 ? tools : undefined,
-      /* Automatic prefix caching reuses the stable system/tool/history prefix on loop iterations. */
-      cache_control: { type: "ephemeral" },
     };
+
+    if (resolvedEffort) {
+      payload.output_config = { effort: resolvedEffort };
+    }
 
     if (req.temperature !== undefined) {
       payload.temperature = req.temperature;
@@ -237,6 +304,12 @@ export class ClaudeAdapter implements Adapter {
           errMsg = `Claude API error (${response.status}): ${parsed.error.message}`;
         }
       } catch {}
+
+      if (response.status === 429) {
+        const r5h = response.headers.get("anthropic-ratelimit-unified-5h-reset");
+        const resetNote = r5h ? ` (resets at ${new Date(parseInt(r5h, 10) * 1000).toLocaleTimeString()})` : "";
+        errMsg = `Claude Pro rate limit reached${resetNote}. ${errMsg}`;
+      }
       throw new Error(errMsg);
     }
 
@@ -270,6 +343,7 @@ export class ClaudeAdapter implements Adapter {
     let completionTokens = 0;
     let cacheReadInputTokens = 0;
     let cacheCreationInputTokens = 0;
+    let thinkingTokens = 0;
     let usageReported = false;
     let toolCallCount = 0;
     const blockIndexToToolCallIndex = new Map<number, number>();
@@ -353,6 +427,7 @@ export class ClaudeAdapter implements Adapter {
             if (delta?.type === "text_delta" && delta.text) {
               emitChunk({ content: delta.text });
             } else if (delta?.type === "thinking_delta" && delta.thinking) {
+              thinkingTokens += Math.max(1, Math.ceil(delta.thinking.length / 4));
               emitChunk({ reasoning_content: delta.thinking });
             } else if (delta?.type === "input_json_delta" && delta.partial_json) {
               const blockIndex = typeof event.index === "number" ? event.index : 0;
@@ -373,6 +448,9 @@ export class ClaudeAdapter implements Adapter {
           } else if (event.type === "message_delta") {
             if (event.usage) {
               completionTokens = (event.usage.output_tokens || completionTokens);
+              if (event.usage.output_tokens_details?.thinking_tokens) {
+                thinkingTokens = event.usage.output_tokens_details.thinking_tokens;
+              }
               usageReported = true;
             }
             if (event.delta?.stop_reason) {
@@ -408,8 +486,15 @@ export class ClaudeAdapter implements Adapter {
         completion_tokens: completionTokens,
         total_tokens: promptTokens + completionTokens,
         reported: usageReported,
+        prompt_tokens_details: {
+          cached_tokens: cacheReadInputTokens,
+        },
+        completion_tokens_details: {
+          reasoning_tokens: thinkingTokens,
+        },
         cached_input_tokens: cacheReadInputTokens,
         cache_creation_input_tokens: cacheCreationInputTokens,
+        reasoning_tokens: thinkingTokens,
       }
     );
 
@@ -421,6 +506,7 @@ export class ClaudeAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     let fullContent = "";
+    let fullReasoning = "";
     const toolCalls: Array<{
       id: string;
       type: "function";
@@ -440,6 +526,9 @@ export class ClaudeAdapter implements Adapter {
             const choice = data.choices?.[0];
             if (choice?.delta?.content) {
               fullContent += choice.delta.content;
+            }
+            if (choice?.delta?.reasoning_content) {
+              fullReasoning += choice.delta.reasoning_content;
             }
             if (choice?.delta?.tool_calls) {
               for (const tc of choice.delta.tool_calls) {
@@ -480,6 +569,7 @@ export class ClaudeAdapter implements Adapter {
           message: {
             role: "assistant",
             content: fullContent || null,
+            ...(fullReasoning ? { reasoning_content: fullReasoning } : {}),
             tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
           },
           finish_reason: toolCalls.length > 0 ? "tool_calls" : "stop",
