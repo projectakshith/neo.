@@ -3,6 +3,7 @@ import { TokenManager } from "../tokenManager.js";
 import { deleteGenericPassword } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { antigravityQuotaCache } from "../antigravityQuota.js";
+import { FileAuthStore } from "../store.js";
 
 export class AntigravityAuthProvider implements AuthProvider {
   public readonly id = "antigravity";
@@ -65,6 +66,7 @@ export class AntigravityAuthProvider implements AuthProvider {
   }
 
   public async logout(): Promise<void> {
+    FileAuthStore.deleteProvider("antigravity");
     deleteGenericPassword(
       config.antigravity.keychainService,
       config.antigravity.keychainAccount

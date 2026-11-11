@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { config } from "../config.js";
+import { FileAuthStore, type AntigravityStoreEntry } from "./store.js";
 
 export interface StoredTokenPayload {
   token: {
@@ -17,7 +18,7 @@ export class TokenManager {
   private static tokenExpiry: number = 0;
 
   /**
-   * Retrieves an active Google access token from macOS Keychain,
+   * Retrieves an active Google access token from ~/.neo/auth.json or macOS Keychain,
    * refreshing it via Google OAuth if expired.
    */
   public static async getAccessToken(): Promise<string> {
@@ -27,15 +28,41 @@ export class TokenManager {
       return this.cachedToken;
     }
 
-    /* Read from macOS keychain */
+    /* Fast path: Check unified file auth store (~/.neo/auth.json) */
+    const stored = FileAuthStore.getProvider<AntigravityStoreEntry>("antigravity");
+    if (stored && (stored.accessToken || (stored as any).access_token)) {
+      const accessToken = stored.accessToken || (stored as any).access_token;
+      const refreshToken = stored.refreshToken || (stored as any).refresh_token;
+      const expiry = stored.expiry ? new Date(stored.expiry).getTime() : 0;
+      if (expiry - now > 60_000) {
+        this.cachedToken = accessToken;
+        this.tokenExpiry = expiry;
+        return accessToken;
+      }
+      if (refreshToken) {
+        try {
+          const refreshed = await this.refreshStoredToken(stored);
+          this.cachedToken = refreshed.access_token;
+          this.tokenExpiry = Date.now() + (refreshed.expires_in - 60) * 1000;
+          return this.cachedToken;
+        } catch {
+          // If refresh fails, fall back to keychain check
+        }
+      }
+    }
+
+    /* Fallback: Read from macOS keychain and migrate to ~/.neo/auth.json */
     const rawPayload = this.readFromKeychain(
       config.antigravity.keychainService,
       config.antigravity.keychainAccount
     );
 
     if (!rawPayload) {
+      if (stored?.accessToken) {
+        return stored.accessToken;
+      }
       throw new Error(
-        `Failed to locate credentials in macOS Keychain for service="${config.antigravity.keychainService}", account="${config.antigravity.keychainAccount}".`
+        `Failed to locate credentials for Antigravity in ~/.neo/auth.json or macOS Keychain.`
       );
     }
 
@@ -46,6 +73,24 @@ export class TokenManager {
     if (expiryTime - now > 60_000) {
       this.cachedToken = payload.token.access_token;
       this.tokenExpiry = expiryTime;
+
+      let email: string | undefined;
+      if (payload.id_token) {
+        try {
+          const jwt = JSON.parse(
+            Buffer.from(payload.id_token.split(".")[1], "base64").toString("utf8")
+          );
+          email = jwt.email;
+        } catch {}
+      }
+
+      FileAuthStore.setProvider("antigravity", {
+        accessToken: payload.token.access_token,
+        refreshToken: payload.token.refresh_token,
+        expiry: payload.token.expiry,
+        email,
+      });
+
       return this.cachedToken;
     }
 
@@ -57,6 +102,10 @@ export class TokenManager {
   }
 
   public static hasAuthToken(): boolean {
+    const stored = FileAuthStore.getProvider<AntigravityStoreEntry>("antigravity");
+    if (stored?.accessToken || (stored as any)?.access_token) {
+      return true;
+    }
     return Boolean(
       this.readFromKeychain(
         config.antigravity.keychainService,
@@ -72,6 +121,17 @@ export class TokenManager {
     service: string;
     account: string;
   } {
+    const stored = FileAuthStore.getProvider<AntigravityStoreEntry>("antigravity");
+    if (stored && (stored.accessToken || (stored as any).access_token)) {
+      return {
+        authenticated: true,
+        email: stored.email,
+        expiry: stored.expiry,
+        service: "file",
+        account: "~/.neo/auth.json",
+      };
+    }
+
     const raw = this.readFromKeychain(
       config.antigravity.keychainService,
       config.antigravity.keychainAccount
@@ -95,6 +155,13 @@ export class TokenManager {
           email = jwt.email;
         } catch {}
       }
+
+      FileAuthStore.setProvider("antigravity", {
+        accessToken: payload.token.access_token,
+        refreshToken: payload.token.refresh_token,
+        expiry: payload.token.expiry,
+        email,
+      });
 
       return {
         authenticated: true,
@@ -146,6 +213,41 @@ export class TokenManager {
     }
     const decoded = Buffer.from(clean, "base64").toString("utf8");
     return JSON.parse(decoded) as StoredTokenPayload;
+  }
+
+  private static async refreshStoredToken(
+    stored: AntigravityStoreEntry
+  ): Promise<{ access_token: string; expires_in: number }> {
+    const refreshToken = stored.refreshToken || (stored as any).refresh_token;
+    if (!refreshToken) {
+      throw new Error("No refresh token available to refresh Antigravity credentials.");
+    }
+    const body = new URLSearchParams({
+      client_id: config.antigravity.clientId,
+      client_secret: config.antigravity.clientSecret,
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+    });
+
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: body.toString(),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Failed to refresh Google OAuth token (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as { access_token: string; expires_in: number };
+    stored.accessToken = data.access_token;
+    stored.expiry = new Date(Date.now() + data.expires_in * 1000).toISOString();
+    FileAuthStore.setProvider("antigravity", stored);
+
+    return data;
   }
 
   private static async refreshToken(
@@ -256,11 +358,30 @@ export class TokenManager {
               id_token: tokenData.id_token,
             };
 
-            TokenManager.writeToKeychain(
-              config.antigravity.keychainService,
-              config.antigravity.keychainAccount,
-              newPayload
-            );
+            let email: string | undefined;
+            if (tokenData.id_token) {
+              try {
+                const jwt = JSON.parse(
+                  Buffer.from(tokenData.id_token.split(".")[1], "base64").toString("utf8")
+                );
+                email = jwt.email;
+              } catch {}
+            }
+
+            FileAuthStore.setProvider("antigravity", {
+              accessToken: tokenData.access_token,
+              refreshToken: tokenData.refresh_token || "",
+              expiry: new Date(Date.now() + tokenData.expires_in * 1000).toISOString(),
+              email,
+            });
+
+            try {
+              TokenManager.writeToKeychain(
+                config.antigravity.keychainService,
+                config.antigravity.keychainAccount,
+                newPayload
+              );
+            } catch {}
 
             TokenManager.cachedToken = newPayload.token.access_token;
             TokenManager.tokenExpiry = new Date(newPayload.token.expiry).getTime();

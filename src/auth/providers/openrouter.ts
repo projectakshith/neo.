@@ -8,6 +8,7 @@ import {
   deleteGenericPassword,
 } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
+import { FileAuthStore, type OpenRouterStoreEntry } from "../store.js";
 
 const KEYCHAIN_SERVICE = "openrouter";
 const KEYCHAIN_ACCOUNT = "api_key";
@@ -24,8 +25,14 @@ export class OpenRouterAuthProvider implements AuthProvider {
       return config.cloud.openrouterApiKey;
     }
 
+    const stored = FileAuthStore.getProvider<OpenRouterStoreEntry>("openrouter");
+    if (stored?.apiKey) {
+      return stored.apiKey;
+    }
+
     const keychainKey = readGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
     if (keychainKey) {
+      FileAuthStore.setProvider("openrouter", { apiKey: keychainKey });
       return keychainKey;
     }
 
@@ -47,6 +54,7 @@ export class OpenRouterAuthProvider implements AuthProvider {
           const match = content.match(/^OPENROUTER_API_KEY=(.+)$/m);
           if (match && match[1]?.trim()) {
             const discoveredKey = match[1].trim();
+            FileAuthStore.setProvider("openrouter", { apiKey: discoveredKey });
             try {
               writeGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, discoveredKey);
             } catch {}
@@ -147,8 +155,11 @@ export class OpenRouterAuthProvider implements AuthProvider {
       /* If network timeout or offline, allow setting key */
     }
 
-    /* Persist to macOS Keychain */
-    writeGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, apiKey);
+    /* Persist to unified file auth store (~/.neo/auth.json) and macOS Keychain */
+    FileAuthStore.setProvider("openrouter", { apiKey });
+    try {
+      writeGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, apiKey);
+    } catch {}
     config.cloud.openrouterApiKey = apiKey;
 
     const masked =
@@ -167,7 +178,10 @@ export class OpenRouterAuthProvider implements AuthProvider {
   }
 
   public async logout(): Promise<void> {
-    deleteGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+    FileAuthStore.deleteProvider("openrouter");
+    try {
+      deleteGenericPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+    } catch {}
     config.cloud.openrouterApiKey = undefined;
   }
 }

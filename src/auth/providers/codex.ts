@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn, execSync } from "node:child_process";
 import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
+import { FileAuthStore, type CodexStoreEntry } from "../store.js";
 
 interface CodexRateLimits {
   primary?: {
@@ -37,6 +38,17 @@ export class CodexAuthProvider implements AuthProvider {
       };
     }
 
+    /* Fast path: Check unified file auth store (~/.neo/auth.json) */
+    const stored = FileAuthStore.getProvider<CodexStoreEntry>("codex");
+    if (stored?.accessToken && stored.accountId) {
+      return {
+        accessToken: stored.accessToken,
+        accountId: stored.accountId,
+        email: stored.email,
+      };
+    }
+
+    /* Fallback: Read ~/.codex/auth.json and migrate to ~/.neo/auth.json */
     try {
       if (fs.existsSync(config.codex.authPath)) {
         const raw = fs.readFileSync(config.codex.authPath, "utf8");
@@ -52,6 +64,14 @@ export class CodexAuthProvider implements AuthProvider {
               email = jwtPayload.email;
             } catch {}
           }
+
+          FileAuthStore.setProvider("codex", {
+            accessToken: tokens.access_token,
+            accountId: tokens.account_id,
+            refreshToken: tokens.refresh_token,
+            email,
+          });
+
           return {
             accessToken: tokens.access_token,
             accountId: tokens.account_id,
@@ -257,6 +277,15 @@ export class CodexAuthProvider implements AuthProvider {
         mode: 0o600,
       });
 
+      /* Save to unified file auth store (~/.neo/auth.json) */
+      FileAuthStore.setProvider("codex", {
+        accessToken: token,
+        accountId: accountId !== "default" ? accountId : currentAuth.tokens?.account_id || "default",
+        refreshToken:
+          (typeof options?.refreshToken === "string" ? options.refreshToken.trim() : "") ||
+          currentAuth.tokens?.refresh_token,
+      });
+
       return this.getStatus();
     }
 
@@ -272,6 +301,7 @@ export class CodexAuthProvider implements AuthProvider {
   }
 
   public async logout(): Promise<void> {
+    FileAuthStore.deleteProvider("codex");
     if (fs.existsSync(config.codex.authPath)) {
       try {
         fs.unlinkSync(config.codex.authPath);

@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { antigravityQuotaCache } from "../antigravityQuota.js";
+import { FileAuthStore, type ClaudeStoreEntry } from "../store.js";
 
 interface ClaudeKeychainPayload {
   claudeAiOauth: {
@@ -68,6 +69,22 @@ export class ClaudeAuthProvider implements AuthProvider {
       };
     }
 
+    /* Fast path: Check unified file auth store (~/.neo/auth.json) */
+    const stored = FileAuthStore.getProvider<ClaudeStoreEntry>("claude");
+    if (stored?.accessToken) {
+      const now = Date.now();
+      if (stored.expiresAt && now >= stored.expiresAt - 60000 && stored.refreshToken) {
+        ClaudeAuthProvider.refreshStoredTokenSync(stored);
+      }
+      return {
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+        email: stored.email,
+        subscriptionType: stored.subscriptionType || "pro",
+      };
+    }
+
+    /* Fallback: Query macOS Keychain and migrate to ~/.neo/auth.json */
     try {
       const stdout = execSync(
         `security find-generic-password -s "${config.claude.keychainService}" -w`,
@@ -85,15 +102,49 @@ export class ClaudeAuthProvider implements AuthProvider {
           ClaudeAuthProvider.refreshTokenSync(parsed);
         }
 
-        return {
+        const entry: ClaudeStoreEntry = {
           accessToken: parsed.claudeAiOauth.accessToken,
           refreshToken: parsed.claudeAiOauth.refreshToken,
+          expiresAt: parsed.claudeAiOauth.expiresAt,
           subscriptionType: parsed.claudeAiOauth.subscriptionType || "pro",
+        };
+        FileAuthStore.setProvider("claude", entry);
+
+        return {
+          accessToken: entry.accessToken,
+          refreshToken: entry.refreshToken,
+          subscriptionType: entry.subscriptionType,
         };
       }
     } catch {}
 
     return null;
+  }
+
+  private static refreshStoredTokenSync(stored: ClaudeStoreEntry) {
+    try {
+      const res = execSync(
+        `curl -s -X POST "${config.claude.tokenUrl}" ` +
+          `-H "Content-Type: application/json" ` +
+          `-d '${JSON.stringify({
+            grant_type: "refresh_token",
+            refresh_token: stored.refreshToken,
+            client_id: config.claude.clientId,
+            scope: "user:read user:write",
+          })}'`,
+        { encoding: "utf8", timeout: 10000 }
+      );
+
+      const refreshed = JSON.parse(res);
+      if (refreshed?.access_token) {
+        stored.accessToken = refreshed.access_token;
+        if (refreshed.refresh_token) {
+          stored.refreshToken = refreshed.refresh_token;
+        }
+        stored.expiresAt = Date.now() + (refreshed.expires_in || 28800) * 1000;
+        FileAuthStore.setProvider("claude", stored);
+      }
+    } catch {}
   }
 
   private static refreshTokenSync(current: ClaudeKeychainPayload) {
@@ -118,11 +169,20 @@ export class ClaudeAuthProvider implements AuthProvider {
         }
         current.claudeAiOauth.expiresAt = Date.now() + (refreshed.expires_in || 28800) * 1000;
 
-        /* Write back to Keychain */
-        execSync(
-          `security add-generic-password -U -s "${config.claude.keychainService}" -a "${process.env.USER || "user"}" -w '${JSON.stringify(current)}'`,
-          { stdio: "ignore" }
-        );
+        FileAuthStore.setProvider("claude", {
+          accessToken: current.claudeAiOauth.accessToken,
+          refreshToken: current.claudeAiOauth.refreshToken,
+          expiresAt: current.claudeAiOauth.expiresAt,
+          subscriptionType: current.claudeAiOauth.subscriptionType || "pro",
+        });
+
+        /* Write back to Keychain if available */
+        try {
+          execSync(
+            `security add-generic-password -U -s "${config.claude.keychainService}" -a "${process.env.USER || "user"}" -w '${JSON.stringify(current)}'`,
+            { stdio: "ignore" }
+          );
+        } catch {}
       }
     } catch {}
   }
@@ -257,13 +317,23 @@ export class ClaudeAuthProvider implements AuthProvider {
         existingPayload = JSON.parse(stdout.trim());
       } catch {}
 
+      const refreshToken =
+        (typeof options?.refreshToken === "string" ? options.refreshToken.trim() : "") ||
+        existingPayload?.claudeAiOauth?.refreshToken ||
+        "";
+
+      /* Save to unified file auth store (~/.neo/auth.json) */
+      FileAuthStore.setProvider("claude", {
+        accessToken: token,
+        refreshToken,
+        expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+        subscriptionType: orgType,
+      });
+
       const payload: ClaudeKeychainPayload = {
         claudeAiOauth: {
           accessToken: token,
-          refreshToken:
-            (typeof options?.refreshToken === "string" ? options.refreshToken.trim() : "") ||
-            existingPayload?.claudeAiOauth?.refreshToken ||
-            "",
+          refreshToken,
           expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
           scopes: existingPayload?.claudeAiOauth?.scopes || ["user:read", "user:write"],
           subscriptionType: orgType,
@@ -275,11 +345,7 @@ export class ClaudeAuthProvider implements AuthProvider {
           `security add-generic-password -U -s "${config.claude.keychainService}" -a "${process.env.USER || "user"}" -w '${JSON.stringify(payload)}'`,
           { stdio: "ignore" }
         );
-      } catch (err: unknown) {
-        throw new Error(
-          `Failed to save Claude credentials to Keychain: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+      } catch {}
 
       return this.getStatus();
     }
@@ -295,6 +361,7 @@ export class ClaudeAuthProvider implements AuthProvider {
   }
 
   public async logout(): Promise<void> {
+    FileAuthStore.deleteProvider("claude");
     try {
       execSync(`security delete-generic-password -s "${config.claude.keychainService}"`, {
         stdio: "ignore",

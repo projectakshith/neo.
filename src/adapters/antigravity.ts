@@ -173,11 +173,32 @@ export class AntigravityAdapter implements Adapter {
     if (typeof req.top_p === "number") {
       generationConfig.topP = req.top_p;
     }
-    if (typeof req.thinking?.budget_tokens === "number") {
+
+    /* Configure thinkingConfig: always enable includeThoughts so reasoning text is streamed to clients */
+    const isGeminiModel = model.includes("gemini") || model.includes("flash");
+    const thinkingBudget =
+      typeof req.thinking?.budget_tokens === "number"
+        ? req.thinking.budget_tokens
+        : inputEffort === "low"
+        ? 1024
+        : inputEffort === "medium"
+        ? 4096
+        : inputEffort === "high" || inputEffort === "xhigh" || inputEffort === "max"
+        ? 8192
+        : undefined;
+
+    if (isGeminiModel) {
       generationConfig.thinkingConfig = {
+        includeThoughts: true,
+        ...(thinkingBudget !== undefined ? { thinkingBudget } : {}),
+      };
+    } else if (typeof req.thinking?.budget_tokens === "number") {
+      generationConfig.thinkingConfig = {
+        includeThoughts: true,
         thinkingBudget: req.thinking.budget_tokens,
       };
     }
+
     if (Object.keys(generationConfig).length > 0) {
       innerRequest.generationConfig = generationConfig;
     }
