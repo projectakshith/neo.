@@ -30,6 +30,7 @@ export interface ChatCompletionRequest {
   top_p?: number;
   max_tokens?: number;
   max_completion_tokens?: number;
+  max_output_tokens?: number;
   tools?: ChatTool[];
   tool_choice?: unknown;
   prompt_cache_key?: string;

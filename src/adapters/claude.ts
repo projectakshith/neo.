@@ -74,15 +74,15 @@ export class ClaudeAdapter implements Adapter {
   }
 
   public convertContent(content: unknown): Array<Record<string, unknown>> | string {
-    if (typeof content === "string") return content;
-    if (!Array.isArray(content)) return content ? String(content) : "";
+    if (typeof content === "string") return content || " ";
+    if (!Array.isArray(content)) return content ? String(content) : " ";
 
     const blocks: Array<Record<string, unknown>> = [];
     for (const item of content as any[]) {
       if (typeof item === "string") {
-        blocks.push({ type: "text", text: item });
+        if (item.trim()) blocks.push({ type: "text", text: item });
       } else if (item?.type === "text" && typeof item.text === "string") {
-        blocks.push({ type: "text", text: item.text });
+        if (item.text.trim()) blocks.push({ type: "text", text: item.text });
       } else if (item?.type === "image_url") {
         const rawUrl = typeof item.image_url === "string" ? item.image_url : item.image_url?.url || "";
         const match = /^data:([^;]+);base64,(.+)$/s.exec(rawUrl);
@@ -109,7 +109,7 @@ export class ClaudeAdapter implements Adapter {
       }
     }
 
-    return blocks.length > 0 ? blocks : "";
+    return blocks.length > 0 ? blocks : " ";
   }
 
   public convertMessages(reqMessages: ChatMessage[]): {
@@ -292,6 +292,9 @@ export class ClaudeAdapter implements Adapter {
         description: t.function.description || "",
         input_schema: t.function.parameters || { type: "object", properties: {} },
       }));
+
+      /* Attach ephemeral cache control to the last tool definition for prompt caching */
+      (tools[tools.length - 1] as any).cache_control = { type: "ephemeral" };
     }
 
     const payload: Record<string, unknown> = {

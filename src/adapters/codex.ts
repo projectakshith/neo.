@@ -197,6 +197,15 @@ export class CodexAdapter implements Adapter {
         ? instructionsList.join("\n\n")
         : "You are a helpful coding assistant.";
 
+    const tokenLimit =
+      typeof req.max_output_tokens === "number"
+        ? req.max_output_tokens
+        : typeof req.max_completion_tokens === "number"
+        ? req.max_completion_tokens
+        : typeof req.max_tokens === "number"
+        ? req.max_tokens
+        : undefined;
+
     const payload: Record<string, unknown> = {
       model,
       instructions,
@@ -205,6 +214,7 @@ export class CodexAdapter implements Adapter {
       tool_choice: tools.length > 0 ? (req.tool_choice || "auto") : undefined,
       parallel_tool_calls: tools.length > 0 ? true : undefined,
       reasoning: { effort, summary: "auto" },
+      max_output_tokens: tokenLimit !== undefined ? Math.max(16, tokenLimit) : undefined,
       store: false,
       stream: true,
       prompt_cache_key: req.prompt_cache_key,

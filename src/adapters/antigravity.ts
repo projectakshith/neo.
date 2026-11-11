@@ -161,6 +161,27 @@ export class AntigravityAdapter implements Adapter {
       ];
     }
 
+    const generationConfig: Record<string, unknown> = {};
+    if (typeof req.max_tokens === "number") {
+      generationConfig.maxOutputTokens = req.max_tokens;
+    } else if (typeof req.max_completion_tokens === "number") {
+      generationConfig.maxOutputTokens = req.max_completion_tokens;
+    }
+    if (typeof req.temperature === "number") {
+      generationConfig.temperature = req.temperature;
+    }
+    if (typeof req.top_p === "number") {
+      generationConfig.topP = req.top_p;
+    }
+    if (typeof req.thinking?.budget_tokens === "number") {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: req.thinking.budget_tokens,
+      };
+    }
+    if (Object.keys(generationConfig).length > 0) {
+      innerRequest.generationConfig = generationConfig;
+    }
+
     const url = `${config.antigravity.endpoint}/v1internal:streamGenerateContent?alt=sse`;
 
     const res = await fetch(url, {
