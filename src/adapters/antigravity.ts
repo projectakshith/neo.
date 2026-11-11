@@ -467,7 +467,7 @@ export class AntigravityAdapter implements Adapter {
     }
 
     for (const msg of messages) {
-      if (msg.role === "system") {
+      if (msg.role === "system" || (msg.role as string) === "developer") {
         const text =
           typeof msg.content === "string"
             ? msg.content
@@ -479,10 +479,16 @@ export class AntigravityAdapter implements Adapter {
       }
 
       if (msg.role === "user") {
-        contents.push({
-          role: "user",
-          parts: this.toUserParts(msg.content as unknown),
-        });
+        const newParts = this.toUserParts(msg.content as unknown);
+        const prevContent = contents[contents.length - 1];
+        if (prevContent && prevContent.role === "user") {
+          prevContent.parts.push(...newParts);
+        } else {
+          contents.push({
+            role: "user",
+            parts: newParts,
+          });
+        }
         continue;
       }
 

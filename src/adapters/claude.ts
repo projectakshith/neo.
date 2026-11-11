@@ -131,8 +131,10 @@ export class ClaudeAdapter implements Adapter {
       content: Array<Record<string, unknown>> | string;
     }> = [];
 
+    let lastWasTool = false;
+
     for (const msg of reqMessages) {
-      if (msg.role === "system") {
+      if (msg.role === "system" || (msg.role as string) === "developer") {
         if (msg.content) {
           const text =
             typeof msg.content === "string"
@@ -149,18 +151,25 @@ export class ClaudeAdapter implements Adapter {
       }
 
       if (msg.role === "tool") {
-        messages.push({
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: msg.tool_call_id || "",
-              content: this.convertContent(msg.content),
-            },
-          ],
-        });
+        const toolResultBlock = {
+          type: "tool_result",
+          tool_use_id: msg.tool_call_id || "",
+          content: this.convertContent(msg.content),
+        };
+        const lastMsg = messages[messages.length - 1];
+        if (lastWasTool && lastMsg && lastMsg.role === "user" && Array.isArray(lastMsg.content)) {
+          lastMsg.content.push(toolResultBlock);
+        } else {
+          messages.push({
+            role: "user",
+            content: [toolResultBlock],
+          });
+        }
+        lastWasTool = true;
         continue;
       }
+
+      lastWasTool = false;
 
       if (msg.role === "assistant") {
         const parts: Array<Record<string, unknown>> = [];
@@ -193,16 +202,41 @@ export class ClaudeAdapter implements Adapter {
           }
         }
         if (parts.length > 0) {
-          messages.push({ role: "assistant", content: parts });
+          const lastMsg = messages[messages.length - 1];
+          if (lastMsg && lastMsg.role === "assistant" && Array.isArray(lastMsg.content)) {
+            lastMsg.content.push(...parts);
+          } else {
+            messages.push({ role: "assistant", content: parts });
+          }
         }
         continue;
       }
 
       if (msg.role === "user") {
-        messages.push({
-          role: "user",
-          content: this.convertContent(msg.content),
-        });
+        const converted = this.convertContent(msg.content);
+        const lastMsg = messages[messages.length - 1];
+        if (lastMsg && lastMsg.role === "user") {
+          if (Array.isArray(lastMsg.content)) {
+            if (Array.isArray(converted)) {
+              lastMsg.content.push(...converted);
+            } else if (typeof converted === "string" && converted) {
+              lastMsg.content.push({ type: "text", text: converted });
+            }
+          } else if (typeof lastMsg.content === "string") {
+            const initialText = lastMsg.content;
+            lastMsg.content = initialText ? [{ type: "text", text: initialText }] : [];
+            if (Array.isArray(converted)) {
+              lastMsg.content.push(...converted);
+            } else if (typeof converted === "string" && converted) {
+              lastMsg.content.push({ type: "text", text: converted });
+            }
+          }
+        } else {
+          messages.push({
+            role: "user",
+            content: converted,
+          });
+        }
       }
     }
 
@@ -274,7 +308,13 @@ export class ClaudeAdapter implements Adapter {
     }
 
     if (req.temperature !== undefined) {
-      payload.temperature = req.temperature;
+      if (!resolvedEffort || req.temperature === 1.0) {
+        payload.temperature = req.temperature;
+      }
+    }
+
+    if (req.top_p !== undefined && !resolvedEffort) {
+      payload.top_p = req.top_p;
     }
 
     const endpoint = `${config.claude.baseUrl}/v1/messages?beta=true`;
@@ -346,7 +386,9 @@ export class ClaudeAdapter implements Adapter {
     let thinkingTokens = 0;
     let usageReported = false;
     let toolCallCount = 0;
+    let finishReasonEmitted: string | null = null;
     const blockIndexToToolCallIndex = new Map<number, number>();
+    const toolCallAccumulatedArgs = new Map<number, string>();
 
     const emitChunk = (delta: Record<string, unknown>, finishReason: string | null = null, usageObj?: Record<string, unknown>) => {
       const chunk = {
@@ -408,6 +450,7 @@ export class ClaudeAdapter implements Adapter {
                   : typeof tc.input === "string"
                   ? tc.input
                   : "";
+              toolCallAccumulatedArgs.set(toolIdx, initialArgs);
               emitChunk({
                 tool_calls: [
                   {
@@ -432,6 +475,8 @@ export class ClaudeAdapter implements Adapter {
             } else if (delta?.type === "input_json_delta" && delta.partial_json) {
               const blockIndex = typeof event.index === "number" ? event.index : 0;
               const toolIdx = blockIndexToToolCallIndex.get(blockIndex) ?? 0;
+              const prevArgs = toolCallAccumulatedArgs.get(toolIdx) || "";
+              toolCallAccumulatedArgs.set(toolIdx, prevArgs + delta.partial_json);
               emitChunk({
                 tool_calls: [
                   {
@@ -444,7 +489,24 @@ export class ClaudeAdapter implements Adapter {
               });
             }
           } else if (event.type === "content_block_stop") {
-            /* Block completed */
+            const blockIndex = typeof event.index === "number" ? event.index : 0;
+            const toolIdx = blockIndexToToolCallIndex.get(blockIndex);
+            if (toolIdx !== undefined) {
+              const accumulated = toolCallAccumulatedArgs.get(toolIdx) ?? "";
+              if (!accumulated || accumulated.trim() === "") {
+                emitChunk({
+                  tool_calls: [
+                    {
+                      index: toolIdx,
+                      function: {
+                        arguments: "{}",
+                      },
+                    },
+                  ],
+                });
+                toolCallAccumulatedArgs.set(toolIdx, "{}");
+              }
+            }
           } else if (event.type === "message_delta") {
             if (event.usage) {
               completionTokens = (event.usage.output_tokens || completionTokens);
@@ -460,6 +522,7 @@ export class ClaudeAdapter implements Adapter {
                   : event.delta.stop_reason === "end_turn"
                   ? "stop"
                   : event.delta.stop_reason;
+              finishReasonEmitted = stopReason;
               emitChunk({}, stopReason);
             }
           } else if (event.type === "rate_limit_event") {
@@ -477,11 +540,18 @@ export class ClaudeAdapter implements Adapter {
       }
     }
 
-    /* Emit final usage chunk */
-    emitChunk(
-      {},
-      "stop",
-      {
+    if (!finishReasonEmitted) {
+      emitChunk({}, "stop");
+    }
+
+    /* Emit final usage chunk with choices: [] per OpenAI spec */
+    const finalUsageChunk = {
+      id: responseId,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [],
+      usage: {
         prompt_tokens: promptTokens,
         completion_tokens: completionTokens,
         total_tokens: promptTokens + completionTokens,
@@ -495,8 +565,9 @@ export class ClaudeAdapter implements Adapter {
         cached_input_tokens: cacheReadInputTokens,
         cache_creation_input_tokens: cacheCreationInputTokens,
         reasoning_tokens: thinkingTokens,
-      }
-    );
+      },
+    };
+    onChunk(`data: ${JSON.stringify(finalUsageChunk)}\n\n`);
 
     onChunk("data: [DONE]\n\n");
   }

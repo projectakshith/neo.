@@ -75,6 +75,31 @@ export function createServer(): http.Server {
       return;
     }
 
+    /* GET /v1/models/:model or /models/:model */
+    if (req.method === "GET" && (pathname.startsWith("/v1/models/") || pathname.startsWith("/models/"))) {
+      const prefix = pathname.startsWith("/v1/models/") ? "/v1/models/" : "/models/";
+      const modelId = decodeURIComponent(pathname.slice(prefix.length)).trim();
+      const allModels = router.getAvailableModels();
+      const found = allModels.find((m) => m.id === modelId || m.name === modelId || m.id.endsWith(`/${modelId}`));
+      if (found) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(found));
+      } else {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              message: `The model '${modelId}' does not exist or you do not have access to it.`,
+              type: "invalid_request_error",
+              param: "model",
+              code: "model_not_found",
+            },
+          })
+        );
+      }
+      return;
+    }
+
     /* GET /v1/auth/providers or /auth/providers */
     if (req.method === "GET" && (pathname === "/v1/auth/providers" || pathname === "/auth/providers")) {
       const { authRegistry } = await import("./auth/registry.js");
@@ -233,6 +258,11 @@ export function createServer(): http.Server {
 
         const model = requestBody.model || config.defaultModel;
         requestBody.model = model;
+
+        /* Normalize max_completion_tokens to max_tokens for reasoning model compatibility */
+        if (!requestBody.max_tokens && typeof requestBody.max_completion_tokens === "number") {
+          requestBody.max_tokens = requestBody.max_completion_tokens;
+        }
 
         /* Support reasoning effort from headers if not in body */
         const headerEffort = req.headers["x-reasoning-effort"] || req.headers["x-effort"];

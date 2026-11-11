@@ -99,12 +99,13 @@ export class CodexAdapter implements Adapter {
       return content ? String(content) : "";
     };
 
-    let instructions = "You are a helpful coding assistant.";
+    const instructionsList: string[] = [];
 
     for (const msg of req.messages) {
-      if (msg.role === "system") {
+      if (msg.role === "system" || (msg.role as string) === "developer") {
         if (msg.content) {
-          instructions = stringifyContent(msg.content);
+          const text = stringifyContent(msg.content);
+          if (text) instructionsList.push(text);
         }
         continue;
       }
@@ -190,6 +191,11 @@ export class CodexAdapter implements Adapter {
       description: t.function.description || "",
       parameters: t.function.parameters || { type: "object", properties: {} },
     }));
+
+    const instructions =
+      instructionsList.length > 0
+        ? instructionsList.join("\n\n")
+        : "You are a helpful coding assistant.";
 
     const payload: Record<string, unknown> = {
       model,

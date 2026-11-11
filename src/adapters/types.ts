@@ -1,5 +1,5 @@
 export interface ChatMessage {
-  role: "system" | "user" | "assistant" | "tool";
+  role: "system" | "developer" | "user" | "assistant" | "tool";
   content?: string | Array<Record<string, any>> | null;
   name?: string;
   tool_calls?: Array<{
@@ -29,9 +29,13 @@ export interface ChatCompletionRequest {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
+  max_completion_tokens?: number;
   tools?: ChatTool[];
   tool_choice?: unknown;
   prompt_cache_key?: string;
+  stream_options?: {
+    include_usage?: boolean;
+  };
   reasoning_effort?: "low" | "medium" | "high" | "xhigh" | "max" | string;
   effort?: "low" | "medium" | "high" | "xhigh" | "max" | string;
   thinking?: {

@@ -101,4 +101,64 @@ describe("Antigravity and Codex multimodal / tool handling", () => {
       },
     ]);
   });
+
+  it("merges consecutive tool results into a single user turn in ClaudeAdapter", () => {
+    const adapter = new ClaudeAdapter();
+    const res = adapter.convertMessages([
+      {
+        role: "developer",
+        content: "You are an expert system.",
+      },
+      {
+        role: "assistant",
+        content: "Running checks...",
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "test1", arguments: "{}" },
+          },
+          {
+            id: "call_2",
+            type: "function",
+            function: { name: "test2", arguments: "{}" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        content: "result 1",
+      },
+      {
+        role: "tool",
+        tool_call_id: "call_2",
+        content: "result 2",
+      },
+    ]);
+
+    // System blocks should capture developer role
+    assert.ok(res.systemBlocks.some((b) => b.text === "You are an expert system."));
+
+    // Messages should alternate: assistant -> single user turn with both tool results
+    assert.equal(res.messages.length, 2);
+    assert.equal(res.messages[0].role, "assistant");
+    assert.equal(res.messages[1].role, "user");
+
+    const toolTurn = res.messages[1].content as any[];
+    assert.equal(toolTurn.length, 2);
+    assert.equal(toolTurn[0].tool_use_id, "call_1");
+    assert.equal(toolTurn[0].content, "result 1");
+    assert.equal(toolTurn[1].tool_use_id, "call_2");
+    assert.equal(toolTurn[1].content, "result 2");
+  });
+
+  it("handles developer role in AntigravityAdapter without dropping instructions", () => {
+    const adapter = new AntigravityAdapter();
+    const { systemInstruction } = (adapter as any).convertMessages([
+      { role: "developer", content: "Developer instructions here" },
+      { role: "user", content: "Hello" },
+    ]);
+    assert.ok(systemInstruction.includes("Developer instructions here"));
+  });
 });
