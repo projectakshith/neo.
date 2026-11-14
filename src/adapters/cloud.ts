@@ -34,7 +34,7 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<void> {
     const model = this.normalizeModel(req.model);
-    const apiKey = OpenRouterAuthProvider.getApiKey();
+    const apiKey = OpenRouterAuthProvider.nextApiKey();
 
     if (!apiKey) {
       throw new Error(
@@ -89,7 +89,7 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     const model = this.normalizeModel(req.model);
-    const apiKey = OpenRouterAuthProvider.getApiKey();
+    const apiKey = OpenRouterAuthProvider.nextApiKey();
 
     if (!apiKey) {
       throw new Error(

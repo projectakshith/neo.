@@ -3,6 +3,7 @@ import type {
   Adapter,
   ChatCompletionRequest,
 } from "./types.js";
+import { ApiKeyPool } from "../auth/apiKeyPool.js";
 
 export class GroqAdapter implements Adapter {
   public name = "groq";
@@ -12,7 +13,7 @@ export class GroqAdapter implements Adapter {
   }
 
   private request(req: ChatCompletionRequest, stream: boolean, signal?: AbortSignal): Promise<Response> {
-    const apiKey = config.groq.apiKey;
+    const apiKey = ApiKeyPool.next("groq", "GROQ_API_KEY", config.groq.apiKey);
     if (!apiKey) {
       throw new Error("Missing GROQ_API_KEY for GroqAdapter. Set it in .env or environment.");
     }

@@ -9,6 +9,7 @@ import {
 } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { FileAuthStore, type OpenRouterStoreEntry } from "../store.js";
+import { ApiKeyPool } from "../apiKeyPool.js";
 
 const KEYCHAIN_SERVICE = "openrouter";
 const KEYCHAIN_ACCOUNT = "api_key";
@@ -21,6 +22,9 @@ export class OpenRouterAuthProvider implements AuthProvider {
     "API key authentication for OpenRouter cloud models (DeepSeek, Llama, Claude, etc.).";
 
   public static getApiKey(): string | null {
+    const configuredPoolKey = ApiKeyPool.keys("openrouter", "OPENROUTER_API_KEY")[0];
+    if (configuredPoolKey) return configuredPoolKey;
+
     if (config.cloud.openrouterApiKey) {
       return config.cloud.openrouterApiKey;
     }
@@ -65,6 +69,10 @@ export class OpenRouterAuthProvider implements AuthProvider {
     } catch {}
 
     return null;
+  }
+
+  public static nextApiKey(): string | null {
+    return ApiKeyPool.next("openrouter", "OPENROUTER_API_KEY", this.getApiKey());
   }
 
   public async getStatus(): Promise<AuthStatus> {

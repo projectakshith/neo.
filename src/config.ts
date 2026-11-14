@@ -36,6 +36,10 @@ export interface NeoConfig {
   local: {
     baseUrl: string;
   };
+  nvidia: {
+    baseUrl: string;
+    apiKey?: string;
+  };
   cloud: {
     openrouterBaseUrl: string;
     openrouterApiKey?: string;
@@ -83,6 +87,10 @@ export const config: NeoConfig = {
   },
   local: {
     baseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
+  },
+  nvidia: {
+    baseUrl: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1",
+    apiKey: process.env.NVIDIA_API_KEY,
   },
   cloud: {
     openrouterBaseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",

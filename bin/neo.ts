@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import pc from "picocolors";
+import { execFileSync } from "node:child_process";
 import { config } from "../src/config.js";
 import { logger } from "../src/logging/logger.js";
 
@@ -19,6 +20,40 @@ console.log([
 ].join("\n"));
 
 const { createServer } = await import("../src/server.js");
+
+async function readHiddenInput(prompt: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    throw new Error("A TTY is required for hidden API-key entry. Set NVIDIA_API_KEY in the environment instead.");
+  }
+
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    let value = "";
+    process.stdout.write(prompt);
+    stdin.setRawMode(true);
+    stdin.resume();
+
+    const finish = (error?: Error) => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.removeListener("data", onData);
+      process.stdout.write("\n");
+      if (error) reject(error);
+      else resolve(value.trim());
+    };
+
+    const onData = (chunk: Buffer) => {
+      for (const character of chunk.toString("utf8")) {
+        if (character === "\u0003") return finish(new Error("API-key entry cancelled."));
+        if (character === "\r" || character === "\n") return finish();
+        if (character === "\u007f" || character === "\b") value = value.slice(0, -1);
+        else value += character;
+      }
+    };
+
+    stdin.on("data", onData);
+  });
+}
 
 /* Handle `neo auth`, `neo status`, and `neo whoami`. */
 if (process.argv.includes("auth") || process.argv.includes("status") || process.argv.includes("whoami")) {
@@ -47,6 +82,15 @@ if (process.argv.includes("login")) {
   try {
     const options: Record<string, unknown> = {};
     if (provider === "openrouter" && extraArg) options.apiKey = extraArg;
+    else if (provider === "nvidia") {
+      if (extraArg === "--clipboard") {
+        const apiKey = execFileSync("pbpaste", [], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+        if (!apiKey) throw new Error("Clipboard is empty. Copy the NVIDIA API key first.");
+        options.apiKey = apiKey;
+      } else {
+        options.apiKey = await readHiddenInput("NVIDIA API key (input hidden): ");
+      }
+    }
     else if (provider === "local" && extraArg) options.baseUrl = extraArg;
 
     const result = await authRegistry.login(provider, options);

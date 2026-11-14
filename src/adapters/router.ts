@@ -7,15 +7,37 @@ import { CloudAdapter } from "./cloud.js";
 import { GroqAdapter } from "./groq.js";
 import { BazaarLinkAdapter } from "./bazaarlink.js";
 import { OpenCodeAdapter } from "./opencode.js";
+import { NvidiaAdapter } from "./nvidia.js";
+
+type ListedModel = {
+  id: string;
+  name: string;
+  description: string;
+  category: "claude" | "codex" | "antigravity" | "local" | "cloud" | "opencode" | "nvidia";
+  providerName: string;
+  contextLimit: string;
+  costTier: string;
+  rateLimit: string;
+  badge: string;
+  speed: string;
+  default_reasoning_effort?: string;
+  supported_reasoning_efforts?: string[];
+  object: string;
+  owned_by: string;
+};
 
 export class Router {
   private adapters: Adapter[];
+  private nvidiaAdapter: NvidiaAdapter;
+  private liveNvidiaModels: ListedModel[] = [];
 
   constructor() {
+    this.nvidiaAdapter = new NvidiaAdapter();
     this.adapters = [
       new GroqAdapter(),
       new BazaarLinkAdapter(),
       new OpenCodeAdapter(),
+      this.nvidiaAdapter,
       new CodexAdapter(),
       new ClaudeAdapter(),
       new AntigravityAdapter(),
@@ -34,23 +56,13 @@ export class Router {
     return this.adapters.find((a) => a instanceof AntigravityAdapter) || this.adapters[0];
   }
 
-  public getAvailableModels(): Array<{
-    id: string;
-    name: string;
-    description: string;
-    category: "claude" | "codex" | "antigravity" | "local" | "cloud" | "opencode";
-    providerName: string;
-    contextLimit: string;
-    costTier: string;
-    rateLimit: string;
-    badge: string;
-    speed: string;
-    default_reasoning_effort?: string;
-    supported_reasoning_efforts?: string[];
-    object: string;
-    owned_by: string;
-  }> {
-    return [
+  public async refreshNvidiaModels(): Promise<void> {
+    const models = await this.nvidiaAdapter.getAvailableModels();
+    if (models.length > 0) this.liveNvidiaModels = models;
+  }
+
+  public getAvailableModels(): ListedModel[] {
+    const staticModels: ListedModel[] = [
       /* Claude (Anthropic Pro OAuth direct inference) */
       {
         id: "claude/claude-opus-5-5",
@@ -765,5 +777,20 @@ export class Router {
         owned_by: "openrouter",
       },
     ];
+    const fallbackNvidiaModel: ListedModel = {
+      id: "nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      name: "nim/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      description: "Nemotron 3.5 Super VL via NVIDIA NIM API Catalog",
+      category: "nvidia",
+      providerName: "NVIDIA NIM",
+      contextLimit: "varies by model",
+      costTier: "NVIDIA API Catalog terms apply",
+      rateLimit: "NVIDIA account limits apply",
+      badge: "nim",
+      speed: "varies",
+      object: "model",
+      owned_by: "nvidia",
+    };
+    return [...staticModels, ...(this.liveNvidiaModels.length ? this.liveNvidiaModels : [fallbackNvidiaModel])];
   }
 }

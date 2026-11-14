@@ -41,6 +41,11 @@ export class OpenCodeAdapter implements Adapter {
 
     const auth = await OpenCodeAuthProvider.getAuthorization();
     if (!auth) throw new Error("No OpenCode sign-in found. Run `opencode auth login opencode`, then restart Neo, or use `/login opencode <api-key>`.");
+    if (auth.credentialType === "api_key") {
+      const apiKey = OpenCodeAuthProvider.nextApiKey(auth.value);
+      if (!apiKey) throw new Error("No OpenCode Console API key is configured.");
+      auth.value = apiKey;
+    }
     const baseUrl = gateway === "go" ? config.opencode.goBaseUrl : config.opencode.consoleBaseUrl;
     const affinity = req.prompt_cache_key || randomUUID();
     const headers: Record<string, string> = {

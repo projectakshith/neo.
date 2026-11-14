@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import type { Adapter, ChatCompletionRequest } from "./types.js";
+import { ApiKeyPool } from "../auth/apiKeyPool.js";
 
 export class BazaarLinkAdapter implements Adapter {
   public name = "bazaarlink";
@@ -9,7 +10,7 @@ export class BazaarLinkAdapter implements Adapter {
   }
 
   private request(req: ChatCompletionRequest, stream: boolean, signal?: AbortSignal): Promise<Response> {
-    const apiKey = config.bazaarlink.apiKey;
+    const apiKey = ApiKeyPool.next("bazaarlink", "BAZAARLINK_API_KEY", config.bazaarlink.apiKey);
     if (!apiKey) {
       throw new Error("Missing BAZAARLINK_API_KEY. Set a BazaarLink key in .env or your environment.");
     }

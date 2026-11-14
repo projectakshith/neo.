@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { config } from "../../config.js";
 import { deleteGenericPassword, readGenericPassword, writeGenericPassword } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
+import { ApiKeyPool } from "../apiKeyPool.js";
 
 const SERVICE = "opencode-console";
 const ACCOUNT = "credential";
@@ -88,8 +89,9 @@ function readStored(): ApiKeyCredential | null {
 }
 
 function readConfiguredKey(): ApiKeyCredential | null {
-  const key = config.opencode.apiKey;
-  return key ? { kind: "key", key } : readStored();
+  const stored = readStored();
+  const key = ApiKeyPool.keys("opencode", "OPENCODE_API_KEY", config.opencode.apiKey || stored?.key)[0];
+  return key ? { kind: "key", key } : null;
 }
 
 function persistKey(value: ApiKeyCredential): void {
@@ -169,6 +171,10 @@ export class OpenCodeAuthProvider implements AuthProvider {
     if (!credential) return null;
     if (credential.kind === "key") return { value: credential.key, credentialType: "api_key" };
     return { value: credential.access, orgId: credential.orgId, credentialType: "oauth" };
+  }
+
+  public static nextApiKey(fallbackKey: string): string | null {
+    return ApiKeyPool.next("opencode", "OPENCODE_API_KEY", fallbackKey);
   }
 
   public async getStatus(): Promise<AuthStatus> {

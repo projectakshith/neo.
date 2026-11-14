@@ -65,11 +65,13 @@ export function createServer(): http.Server {
 
     /* GET /v1/models or /models */
     if (req.method === "GET" && (pathname === "/v1/models" || pathname === "/models")) {
+      await router.refreshNvidiaModels();
+      const models = router.getAvailableModels();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           object: "list",
-          data: router.getAvailableModels(),
+          data: models,
         })
       );
       return;
@@ -79,6 +81,7 @@ export function createServer(): http.Server {
     if (req.method === "GET" && (pathname.startsWith("/v1/models/") || pathname.startsWith("/models/"))) {
       const prefix = pathname.startsWith("/v1/models/") ? "/v1/models/" : "/models/";
       const modelId = decodeURIComponent(pathname.slice(prefix.length)).trim();
+      await router.refreshNvidiaModels();
       const allModels = router.getAvailableModels();
       const found = allModels.find((m) => m.id === modelId || m.name === modelId || m.id.endsWith(`/${modelId}`));
       if (found) {
@@ -280,7 +283,19 @@ export function createServer(): http.Server {
         }
 
         /* Pre-flight check: verify required credentials before starting request */
-        if (adapter.name === "cloud") {
+        if (adapter.name === "nvidia") {
+          const { NvidiaAuthProvider } = await import("./auth/providers/nvidia.js");
+          if (!NvidiaAuthProvider.getApiKey()) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              error: {
+                message: "NVIDIA API key is not configured. Run `neo login nvidia` or set NVIDIA_API_KEY.",
+                type: "authentication_error",
+              },
+            }));
+            return;
+          }
+        } else if (adapter.name === "cloud") {
           const { OpenRouterAuthProvider } = await import("./auth/providers/openrouter.js");
           const apiKey = OpenRouterAuthProvider.getApiKey();
           if (!apiKey) {

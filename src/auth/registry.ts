@@ -5,6 +5,7 @@ import { AntigravityAuthProvider } from "./providers/antigravity.js";
 import { OpenRouterAuthProvider } from "./providers/openrouter.js";
 import { LocalAuthProvider } from "./providers/local.js";
 import { OpenCodeAuthProvider } from "./providers/opencode.js";
+import { NvidiaAuthProvider } from "./providers/nvidia.js";
 
 export class AuthRegistry {
   private providers: Map<string, AuthProvider> = new Map();
@@ -16,6 +17,7 @@ export class AuthRegistry {
     this.register(new AntigravityAuthProvider());
     this.register(new OpenRouterAuthProvider());
     this.register(new OpenCodeAuthProvider());
+    this.register(new NvidiaAuthProvider());
     this.register(new LocalAuthProvider());
   }
 
