@@ -4,6 +4,7 @@ import { spawn, execSync } from "node:child_process";
 import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { FileAuthStore, type CodexStoreEntry } from "../store.js";
+import { getRuntimeCredential } from "../runtimeCredentials.js";
 
 interface CodexRateLimits {
   primary?: {
@@ -20,6 +21,19 @@ interface CodexRateLimits {
   resetCredits?: number;
 }
 
+function isTokenExpired(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length === 3) {
+      const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
+      if (typeof payload.exp === "number") {
+        return Date.now() >= payload.exp * 1000 - 60_000;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 export class CodexAuthProvider implements AuthProvider {
   public readonly id = "codex";
   public readonly name = "Codex (ChatGPT)";
@@ -31,6 +45,14 @@ export class CodexAuthProvider implements AuthProvider {
   private static lastRateLimitsProbe: number = 0;
 
   public static getCredentials(): { accessToken: string; accountId: string; email?: string } | null {
+    const runtime = getRuntimeCredential("codex");
+    if (typeof runtime?.accessToken === "string" && typeof runtime.accountId === "string") {
+      return {
+        accessToken: runtime.accessToken,
+        accountId: runtime.accountId,
+        email: typeof runtime.email === "string" ? runtime.email : undefined,
+      };
+    }
     if (process.env.CODEX_ACCESS_TOKEN && process.env.CODEX_ACCOUNT_ID) {
       return {
         accessToken: process.env.CODEX_ACCESS_TOKEN,
@@ -38,23 +60,13 @@ export class CodexAuthProvider implements AuthProvider {
       };
     }
 
-    /* Fast path: Check unified file auth store (~/.neo/auth.json) */
-    const stored = FileAuthStore.getProvider<CodexStoreEntry>("codex");
-    if (stored?.accessToken && stored.accountId) {
-      return {
-        accessToken: stored.accessToken,
-        accountId: stored.accountId,
-        email: stored.email,
-      };
-    }
-
-    /* Fallback: Read ~/.codex/auth.json and migrate to ~/.neo/auth.json */
+    /* 1. Query ~/.codex/auth.json first so Codex CLI's latest login/refresh wins */
     try {
       if (fs.existsSync(config.codex.authPath)) {
         const raw = fs.readFileSync(config.codex.authPath, "utf8");
         const auth = JSON.parse(raw);
         const tokens = auth.tokens || {};
-        if (tokens.access_token && tokens.account_id) {
+        if (tokens.access_token && tokens.account_id && !isTokenExpired(tokens.access_token)) {
           let email: string | undefined;
           if (tokens.id_token) {
             try {
@@ -80,6 +92,16 @@ export class CodexAuthProvider implements AuthProvider {
         }
       }
     } catch {}
+
+    /* 2. Fallback: Check unified file auth store (~/.neo/auth.json) */
+    const stored = FileAuthStore.getProvider<CodexStoreEntry>("codex");
+    if (stored?.accessToken && stored.accountId && !isTokenExpired(stored.accessToken)) {
+      return {
+        accessToken: stored.accessToken,
+        accountId: stored.accountId,
+        email: stored.email,
+      };
+    }
 
     return null;
   }
@@ -143,6 +165,7 @@ export class CodexAuthProvider implements AuthProvider {
       const done = (res: CodexRateLimits | null) => {
         if (!resolved) {
           resolved = true;
+          clearTimeout(timer);
           if (res) {
             CodexAuthProvider.cachedRateLimits = res;
             CodexAuthProvider.lastRateLimitsProbe = Date.now();
@@ -162,6 +185,15 @@ export class CodexAuthProvider implements AuthProvider {
           stdio: ["pipe", "pipe", "ignore"],
         });
 
+        const send = (message: unknown) => {
+          if (resolved || proc.stdin.destroyed) return;
+          try {
+            proc.stdin.write(`${JSON.stringify(message)}\n`);
+          } catch {
+            done(CodexAuthProvider.cachedRateLimits);
+          }
+        };
+
         let stdoutBuffer = "";
 
         proc.stdout.on("data", (chunk: Buffer) => {
@@ -176,8 +208,8 @@ export class CodexAuthProvider implements AuthProvider {
               const msg = JSON.parse(trimmed);
               if (msg.id === 1) {
                 /* Handshake initialized */
-                proc.stdin.write(JSON.stringify({ method: "initialized", params: {} }) + "\n");
-                proc.stdin.write(JSON.stringify({ id: 2, method: "account/rateLimits/read", params: {} }) + "\n");
+                send({ method: "initialized", params: {} });
+                send({ id: 2, method: "account/rateLimits/read", params: {} });
               } else if (msg.id === 2) {
                 clearTimeout(timer);
                 const r = msg.result?.rateLimits;
@@ -196,22 +228,32 @@ export class CodexAuthProvider implements AuthProvider {
           }
         });
 
-        proc.on("error", () => {
-          clearTimeout(timer);
+        proc.stdin.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.code === "EPIPE") {
+            try { proc.kill(); } catch {}
+            done(CodexAuthProvider.cachedRateLimits);
+            return;
+          }
           done(null);
         });
 
+        proc.on("error", () => {
+          done(null);
+        });
+
+        proc.on("exit", () => {
+          done(CodexAuthProvider.cachedRateLimits);
+        });
+
         /* Step 1: Send initialize */
-        proc.stdin.write(
-          JSON.stringify({
-            id: 1,
-            method: "initialize",
-            params: {
-              clientInfo: { name: "neo", title: "Neo", version: "0.1.0" },
-              capabilities: { experimentalApi: true },
-            },
-          }) + "\n"
-        );
+        send({
+          id: 1,
+          method: "initialize",
+          params: {
+            clientInfo: { name: "neo", title: "Neo", version: "0.1.0" },
+            capabilities: { experimentalApi: true },
+          },
+        });
       } catch {
         clearTimeout(timer);
         done(null);

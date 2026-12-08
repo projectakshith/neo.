@@ -40,6 +40,10 @@ export interface NeoConfig {
     baseUrl: string;
     apiKey?: string;
   };
+  orcarouter: {
+    baseUrl: string;
+    apiKey?: string;
+  };
   cloud: {
     openrouterBaseUrl: string;
     openrouterApiKey?: string;
@@ -49,6 +53,18 @@ export interface NeoConfig {
     apiKey?: string;
   };
   bazaarlink: {
+    baseUrl: string;
+    apiKey?: string;
+  };
+  electronhub: {
+    baseUrl: string;
+    apiKey?: string;
+  };
+  numes: {
+    baseUrl: string;
+    apiKey?: string;
+  };
+  zro: {
     baseUrl: string;
     apiKey?: string;
   };
@@ -92,6 +108,10 @@ export const config: NeoConfig = {
     baseUrl: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1",
     apiKey: process.env.NVIDIA_API_KEY,
   },
+  orcarouter: {
+    baseUrl: process.env.ORCAROUTER_BASE_URL || "https://api.orcarouter.ai/v1",
+    apiKey: process.env.ORCAROUTER_API_KEY,
+  },
   cloud: {
     openrouterBaseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
     openrouterApiKey: process.env.OPENROUTER_API_KEY,
@@ -103,6 +123,18 @@ export const config: NeoConfig = {
   bazaarlink: {
     baseUrl: process.env.BAZAARLINK_BASE_URL || "https://api.bazaarlink.ai/v1",
     apiKey: process.env.BAZAARLINK_API_KEY,
+  },
+  electronhub: {
+    baseUrl: process.env.ELECTRONHUB_BASE_URL || "https://api.electronhub.ai/v1",
+    apiKey: process.env.ELECTRONHUB_API_KEY,
+  },
+  numes: {
+    baseUrl: process.env.NUMES_BASE_URL || "https://api.numes.ai/api/v1",
+    apiKey: process.env.NUMES_API_KEY,
+  },
+  zro: {
+    baseUrl: process.env.ZRO_BASE_URL || "https://zro.moonmath.ai/v1",
+    apiKey: process.env.ZRO_API_KEY,
   },
   opencode: {
     consoleBaseUrl: process.env.OPENCODE_CONSOLE_BASE_URL || process.env.OPENCODE_ZEN_BASE_URL || process.env.OPENCODE_INFERENCE_BASE_URL || "https://opencode.ai/inference/openai/v1",

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
 import { CodexAuthProvider } from "../auth/providers/codex.js";
+import { FileAuthStore } from "../auth/store.js";
 import type {
   Adapter,
   ChatCompletionRequest,
@@ -238,6 +239,10 @@ export class CodexAdapter implements Adapter {
     });
 
     if (!res.ok) {
+      if (res.status === 401) {
+        FileAuthStore.deleteProvider("codex");
+        FileAuthStore.clearCache();
+      }
       const errText = await res.text();
       let errMsg = `Codex upstream error (${res.status}): ${errText}`;
       try {

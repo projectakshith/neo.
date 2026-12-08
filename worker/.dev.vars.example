@@ -1,0 +1,4 @@
+# Local-only secrets for `cf dev`. Do not commit .dev.vars.
+NEO_CLIENT_API_KEY=replace-with-a-unique-random-value-at-least-32-characters
+NEO_ADMIN_API_KEY=replace-with-a-different-unique-random-value-at-least-32-characters
+NEO_VAULT_ENCRYPTION_KEY=base64-encoded-32-byte-random-key

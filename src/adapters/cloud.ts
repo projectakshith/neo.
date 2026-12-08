@@ -4,6 +4,7 @@ import type {
   Adapter,
   ChatCompletionRequest,
 } from "./types.js";
+import { ApiKeyPool } from "../auth/apiKeyPool.js";
 
 export class CloudAdapter implements Adapter {
   public name = "cloud";
@@ -34,31 +35,19 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<void> {
     const model = this.normalizeModel(req.model);
-    const apiKey = OpenRouterAuthProvider.nextApiKey();
-
-    if (!apiKey) {
-      throw new Error(
-        "Missing OPENROUTER_API_KEY for CloudAdapter. Set it in .env or environment."
-      );
-    }
-
     const url = `${config.cloud.openrouterBaseUrl}/chat/completions`;
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://github.com/morpheus",
-        "X-Title": "Neo Proxy Router",
-      },
-      body: JSON.stringify({
-        ...req,
-        model,
-        stream: true,
-      }),
-      signal,
-    });
+    const res = await ApiKeyPool.request("openrouter", "OPENROUTER_API_KEY", OpenRouterAuthProvider.getApiKey(), (apiKey) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://github.com/morpheus",
+          "X-Title": "Neo Proxy Router",
+        },
+        body: JSON.stringify({ ...req, model, stream: true }),
+        signal,
+      }));
 
     if (!res.ok) {
       const errText = await res.text();
@@ -89,31 +78,19 @@ export class CloudAdapter implements Adapter {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     const model = this.normalizeModel(req.model);
-    const apiKey = OpenRouterAuthProvider.nextApiKey();
-
-    if (!apiKey) {
-      throw new Error(
-        "Missing OPENROUTER_API_KEY for CloudAdapter. Set it in .env or environment."
-      );
-    }
-
     const url = `${config.cloud.openrouterBaseUrl}/chat/completions`;
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://github.com/morpheus",
-        "X-Title": "Neo Proxy Router",
-      },
-      body: JSON.stringify({
-        ...req,
-        model,
-        stream: false,
-      }),
-      signal,
-    });
+    const res = await ApiKeyPool.request("openrouter", "OPENROUTER_API_KEY", OpenRouterAuthProvider.getApiKey(), (apiKey) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://github.com/morpheus",
+          "X-Title": "Neo Proxy Router",
+        },
+        body: JSON.stringify({ ...req, model, stream: false }),
+        signal,
+      }));
 
     if (!res.ok) {
       const errText = await res.text();

@@ -10,22 +10,18 @@ export class BazaarLinkAdapter implements Adapter {
   }
 
   private request(req: ChatCompletionRequest, stream: boolean, signal?: AbortSignal): Promise<Response> {
-    const apiKey = ApiKeyPool.next("bazaarlink", "BAZAARLINK_API_KEY", config.bazaarlink.apiKey);
-    if (!apiKey) {
-      throw new Error("Missing BAZAARLINK_API_KEY. Set a BazaarLink key in .env or your environment.");
-    }
-
-    return fetch(`${config.bazaarlink.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        // Ensure free models fail with 429 after their quota instead of switching to paid usage.
-        "X-Free-Fallback": "false",
-      },
-      body: JSON.stringify({ ...req, model: req.model.slice("bazaarlink/".length), stream }),
-      signal,
-    });
+    return ApiKeyPool.request("bazaarlink", "BAZAARLINK_API_KEY", config.bazaarlink.apiKey, (apiKey) =>
+      fetch(`${config.bazaarlink.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          // Prevent free-model quota exhaustion from falling back to paid routing.
+          "X-Free-Fallback": "false",
+        },
+        body: JSON.stringify({ ...req, model: req.model.slice("bazaarlink/".length), stream }),
+        signal,
+      }));
   }
 
   public async handleStream(

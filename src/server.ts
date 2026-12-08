@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { Router } from "./adapters/router.js";
 import { logger, type LogFields } from "./logging/logger.js";
+import { ApiKeyPool } from "./auth/apiKeyPool.js";
 import type { ChatCompletionRequest } from "./adapters/types.js";
 
 export function createServer(): http.Server {
@@ -66,6 +67,10 @@ export function createServer(): http.Server {
     /* GET /v1/models or /models */
     if (req.method === "GET" && (pathname === "/v1/models" || pathname === "/models")) {
       await router.refreshNvidiaModels();
+      await router.refreshOrcaRouterModels();
+      await router.refreshElectronHubModels();
+      await router.refreshNumesModels();
+      await router.refreshZroModels();
       const models = router.getAvailableModels();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -82,6 +87,10 @@ export function createServer(): http.Server {
       const prefix = pathname.startsWith("/v1/models/") ? "/v1/models/" : "/models/";
       const modelId = decodeURIComponent(pathname.slice(prefix.length)).trim();
       await router.refreshNvidiaModels();
+      await router.refreshOrcaRouterModels();
+      await router.refreshElectronHubModels();
+      await router.refreshNumesModels();
+      await router.refreshZroModels();
       const allModels = router.getAvailableModels();
       const found = allModels.find((m) => m.id === modelId || m.name === modelId || m.id.endsWith(`/${modelId}`));
       if (found) {
@@ -110,6 +119,7 @@ export function createServer(): http.Server {
       res.end(JSON.stringify({ providers: authRegistry.getProvidersSummary() }));
       return;
     }
+
 
     /* GET /v1/auth/status or /auth/status */
     if (req.method === "GET" && (pathname === "/v1/auth/status" || pathname === "/auth/status")) {
@@ -400,8 +410,14 @@ export function createServer(): http.Server {
               error_type: err instanceof Error ? err.name : "UnknownError",
               error: message,
             });
-            res.writeHead(500, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: { message, type: "upstream_error" } }));
+            const rateLimited = (err instanceof Error && err.name === "RateLimitCooldownError") || /upstream error \(429\)/i.test(message);
+            const poolProvider = adapter.name === "cloud" ? "openrouter" : adapter.name;
+            const retryAt = rateLimited ? ApiKeyPool.retryAt(poolProvider) : undefined;
+            res.writeHead(rateLimited ? 429 : 500, {
+              "Content-Type": "application/json",
+              ...(retryAt ? { "Retry-After": String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))) } : {}),
+            });
+            res.end(JSON.stringify({ error: { message, type: rateLimited ? "rate_limit_error" : "upstream_error" } }));
           }
         }
       });

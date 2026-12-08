@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
 import { OpenCodeAuthProvider } from "../auth/providers/opencode.js";
+import { ApiKeyPool } from "../auth/apiKeyPool.js";
 import type { Adapter, ChatCompletionRequest } from "./types.js";
 
 type Gateway = "zen" | "go";
@@ -12,6 +13,9 @@ export function describeOpenCodeUpstreamError(
 ): string {
   if (responseText.includes("FreeUsageLimitError")) {
     return "OpenCode rejected the free-tier model: its Console API reports the free usage limit reached. OpenCode's free-tier models are only available inside OpenCode; use an eligible Go or paid Console model for direct Morpheus requests.";
+  }
+  if (status === 403) {
+    return "OpenCode denied this external inference request (403). Its free-tier models are only available inside OpenCode; use an eligible Go or paid Console model for external calls.";
   }
   if (gateway === "go" && responseText.includes("requires Global regions")) {
     return "OpenCode Go rejected this DeepSeek request because the workspace region policy requires Global. In OpenCode Console, set the workspace Privacy region to Global, then retry.";
@@ -41,11 +45,6 @@ export class OpenCodeAdapter implements Adapter {
 
     const auth = await OpenCodeAuthProvider.getAuthorization();
     if (!auth) throw new Error("No OpenCode sign-in found. Run `opencode auth login opencode`, then restart Neo, or use `/login opencode <api-key>`.");
-    if (auth.credentialType === "api_key") {
-      const apiKey = OpenCodeAuthProvider.nextApiKey(auth.value);
-      if (!apiKey) throw new Error("No OpenCode Console API key is configured.");
-      auth.value = apiKey;
-    }
     const baseUrl = gateway === "go" ? config.opencode.goBaseUrl : config.opencode.consoleBaseUrl;
     const affinity = req.prompt_cache_key || randomUUID();
     const headers: Record<string, string> = {
@@ -63,12 +62,21 @@ export class OpenCodeAdapter implements Adapter {
     if (auth.orgId) headers["x-opencode-org-id"] = auth.orgId;
 
     const { prompt_cache_key: _cacheKey, ...upstreamRequest } = req;
-    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const send = (apiKey: string) => fetch(url, {
       method: "POST",
-      headers,
+      headers: { ...headers, Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ ...upstreamRequest, model, stream }),
       signal,
     });
+    const response = auth.credentialType === "api_key"
+      ? await ApiKeyPool.request("opencode", "OPENCODE_API_KEY", auth.value, send)
+      : await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...upstreamRequest, model, stream }),
+        signal,
+      });
     return { response, gateway };
   }
 

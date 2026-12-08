@@ -6,6 +6,7 @@ import { config } from "../../config.js";
 import { deleteGenericPassword, readGenericPassword, writeGenericPassword } from "../keychain.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { ApiKeyPool } from "../apiKeyPool.js";
+import { getRuntimeCredential } from "../runtimeCredentials.js";
 
 const SERVICE = "opencode-console";
 const ACCOUNT = "credential";
@@ -167,6 +168,13 @@ export class OpenCodeAuthProvider implements AuthProvider {
   public readonly description = "OpenCode Console device sign-in or API key for direct inference.";
 
   public static async getAuthorization(): Promise<{ value: string; orgId?: string; credentialType: "api_key" | "oauth" } | null> {
+    const runtime = getRuntimeCredential("opencode");
+    if (typeof runtime?.apiKey === "string") return { value: runtime.apiKey, credentialType: "api_key" };
+    if (typeof runtime?.access === "string") return {
+      value: runtime.access,
+      orgId: typeof runtime.orgId === "string" ? runtime.orgId : undefined,
+      credentialType: "oauth",
+    };
     const credential = await getCredential();
     if (!credential) return null;
     if (credential.kind === "key") return { value: credential.key, credentialType: "api_key" };

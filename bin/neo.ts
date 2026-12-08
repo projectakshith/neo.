@@ -91,6 +91,15 @@ if (process.argv.includes("login")) {
         options.apiKey = await readHiddenInput("NVIDIA API key (input hidden): ");
       }
     }
+    else if (provider === "orcarouter") {
+      if (extraArg === "--clipboard") {
+        const apiKey = execFileSync("pbpaste", [], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+        if (!apiKey) throw new Error("Clipboard is empty. Copy the OrcaRouter API key first.");
+        options.apiKey = apiKey;
+      } else {
+        options.apiKey = await readHiddenInput("OrcaRouter API key (input hidden): ");
+      }
+    }
     else if (provider === "local" && extraArg) options.baseUrl = extraArg;
 
     const result = await authRegistry.login(provider, options);

@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { config } from "../config.js";
 import { FileAuthStore, type AntigravityStoreEntry } from "./store.js";
+import { getRuntimeCredential } from "./runtimeCredentials.js";
 
 export interface StoredTokenPayload {
   token: {
@@ -26,6 +27,28 @@ export class TokenManager {
     /* If cached token is valid for at least 60 more seconds, return it */
     if (this.cachedToken && this.tokenExpiry - now > 60_000) {
       return this.cachedToken;
+    }
+
+    /* Worker deployments provide Google credentials as a Cloudflare secret. */
+    const configured = this.getConfiguredEntry();
+    if (configured) {
+      const runtime = getRuntimeCredential("antigravity");
+      const expiry = typeof runtime?.expiresAt === "number"
+        ? runtime.expiresAt
+        : configured.expiry ? new Date(configured.expiry).getTime() : 0;
+      if (configured.accessToken && expiry - now > 60_000) {
+        this.cachedToken = configured.accessToken;
+        this.tokenExpiry = expiry;
+        return configured.accessToken;
+      }
+      if (configured.refreshToken) {
+        if (runtime) throw new Error("Antigravity credentials could not be refreshed by the remote vault.");
+        const refreshed = await this.refreshStoredToken(configured);
+        this.cachedToken = refreshed.access_token;
+        this.tokenExpiry = Date.now() + (refreshed.expires_in - 60) * 1000;
+        return this.cachedToken;
+      }
+      throw new Error("AGY_AUTH_JSON is expired and has no refresh token.");
     }
 
     /* Fast path: Check unified file auth store (~/.neo/auth.json) */
@@ -102,6 +125,7 @@ export class TokenManager {
   }
 
   public static hasAuthToken(): boolean {
+    if (this.getConfiguredEntry()?.accessToken || this.getConfiguredEntry()?.refreshToken) return true;
     const stored = FileAuthStore.getProvider<AntigravityStoreEntry>("antigravity");
     if (stored?.accessToken || (stored as any)?.access_token) {
       return true;
@@ -121,6 +145,17 @@ export class TokenManager {
     service: string;
     account: string;
   } {
+    const configured = this.getConfiguredEntry();
+    if (configured) {
+      return {
+        authenticated: true,
+        email: configured.email,
+        expiry: configured.expiry,
+        service: "worker-secret",
+        account: "AGY_AUTH_JSON",
+      };
+    }
+
     const stored = FileAuthStore.getProvider<AntigravityStoreEntry>("antigravity");
     if (stored && (stored.accessToken || (stored as any).access_token)) {
       return {
@@ -213,6 +248,47 @@ export class TokenManager {
     }
     const decoded = Buffer.from(clean, "base64").toString("utf8");
     return JSON.parse(decoded) as StoredTokenPayload;
+  }
+
+  private static getConfiguredEntry(): AntigravityStoreEntry | null {
+    const runtime = getRuntimeCredential("antigravity");
+    if (typeof runtime?.accessToken === "string" || typeof runtime?.refreshToken === "string") {
+      return runtime as unknown as AntigravityStoreEntry;
+    }
+    const raw = process.env.AGY_AUTH_JSON;
+    if (!raw) return null;
+    try {
+      const parsed = raw.startsWith("go-keyring-base64:")
+        ? this.parseTokenPayload(raw)
+        : JSON.parse(raw) as StoredTokenPayload | AntigravityStoreEntry;
+      const wrapped = parsed as { providers?: { antigravity?: AntigravityStoreEntry } };
+      const entryOrPayload = wrapped.providers?.antigravity || parsed;
+      if ("token" in entryOrPayload && entryOrPayload.token && typeof entryOrPayload.token === "object") {
+        return {
+          accessToken: entryOrPayload.token.access_token,
+          refreshToken: entryOrPayload.token.refresh_token,
+          expiry: entryOrPayload.token.expiry,
+          email: "id_token" in entryOrPayload && entryOrPayload.id_token
+            ? this.emailFromIdToken(entryOrPayload.id_token)
+            : undefined,
+        };
+      }
+      const entry = entryOrPayload as AntigravityStoreEntry;
+      return typeof entry.accessToken === "string" || typeof entry.refreshToken === "string"
+        ? entry
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private static emailFromIdToken(idToken: string): string | undefined {
+    try {
+      const jwt = JSON.parse(Buffer.from(idToken.split(".")[1] || "", "base64").toString("utf8"));
+      return typeof jwt.email === "string" ? jwt.email : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private static async refreshStoredToken(

@@ -13,25 +13,15 @@ export class GroqAdapter implements Adapter {
   }
 
   private request(req: ChatCompletionRequest, stream: boolean, signal?: AbortSignal): Promise<Response> {
-    const apiKey = ApiKeyPool.next("groq", "GROQ_API_KEY", config.groq.apiKey);
-    if (!apiKey) {
-      throw new Error("Missing GROQ_API_KEY for GroqAdapter. Set it in .env or environment.");
-    }
     /* Proxy-only metadata must not be forwarded to Groq's OpenAI-compatible API. */
     const { prompt_cache_key: _promptCacheKey, ...upstreamRequest } = req;
-    return fetch(`${config.groq.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ...upstreamRequest,
-        model: req.model.slice(5),
-        stream,
-      }),
-      signal,
-    });
+    return ApiKeyPool.request("groq", "GROQ_API_KEY", config.groq.apiKey, (apiKey) =>
+      fetch(`${config.groq.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...upstreamRequest, model: req.model.slice(5), stream }),
+        signal,
+      }));
   }
 
   public async handleStream(

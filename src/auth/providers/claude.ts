@@ -3,6 +3,7 @@ import { config } from "../../config.js";
 import type { AuthProvider, AuthStatus, LoginOptions } from "../types.js";
 import { antigravityQuotaCache } from "../antigravityQuota.js";
 import { FileAuthStore, type ClaudeStoreEntry } from "../store.js";
+import { getRuntimeCredential } from "../runtimeCredentials.js";
 
 interface ClaudeKeychainPayload {
   claudeAiOauth: {
@@ -62,6 +63,15 @@ export class ClaudeAuthProvider implements AuthProvider {
     email?: string;
     subscriptionType?: string;
   } | null {
+    const runtime = getRuntimeCredential("claude");
+    if (typeof runtime?.accessToken === "string") {
+      return {
+        accessToken: runtime.accessToken,
+        refreshToken: typeof runtime.refreshToken === "string" ? runtime.refreshToken : undefined,
+        email: typeof runtime.email === "string" ? runtime.email : undefined,
+        subscriptionType: typeof runtime.subscriptionType === "string" ? runtime.subscriptionType : "pro",
+      };
+    }
     if (process.env.CLAUDE_ACCESS_TOKEN) {
       return {
         accessToken: process.env.CLAUDE_ACCESS_TOKEN,
@@ -69,22 +79,7 @@ export class ClaudeAuthProvider implements AuthProvider {
       };
     }
 
-    /* Fast path: Check unified file auth store (~/.neo/auth.json) */
-    const stored = FileAuthStore.getProvider<ClaudeStoreEntry>("claude");
-    if (stored?.accessToken) {
-      const now = Date.now();
-      if (stored.expiresAt && now >= stored.expiresAt - 60000 && stored.refreshToken) {
-        ClaudeAuthProvider.refreshStoredTokenSync(stored);
-      }
-      return {
-        accessToken: stored.accessToken,
-        refreshToken: stored.refreshToken,
-        email: stored.email,
-        subscriptionType: stored.subscriptionType || "pro",
-      };
-    }
-
-    /* Fallback: Query macOS Keychain and migrate to ~/.neo/auth.json */
+    /* Query macOS Keychain first so Claude Code's latest login wins. */
     try {
       const stdout = execSync(
         `security find-generic-password -s "${config.claude.keychainService}" -w`,
@@ -117,6 +112,21 @@ export class ClaudeAuthProvider implements AuthProvider {
         };
       }
     } catch {}
+
+    /* Keep Neo's saved session available when Claude Code is not installed or signed in. */
+    const stored = FileAuthStore.getProvider<ClaudeStoreEntry>("claude");
+    if (stored?.accessToken) {
+      const now = Date.now();
+      if (stored.expiresAt && now >= stored.expiresAt - 60000 && stored.refreshToken) {
+        ClaudeAuthProvider.refreshStoredTokenSync(stored);
+      }
+      return {
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+        email: stored.email,
+        subscriptionType: stored.subscriptionType || "pro",
+      };
+    }
 
     return null;
   }

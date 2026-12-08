@@ -14,6 +14,8 @@ describe("AuthRegistry and Modular Providers", () => {
     assert.ok(ids.includes("antigravity"));
     assert.ok(ids.includes("openrouter"));
     assert.ok(ids.includes("opencode"));
+    assert.ok(ids.includes("nvidia"));
+    assert.ok(ids.includes("orcarouter"));
     assert.ok(ids.includes("local"));
   });
 
@@ -21,7 +23,7 @@ describe("AuthRegistry and Modular Providers", () => {
     const registry = new AuthRegistry();
     const summaries = registry.getProvidersSummary();
 
-    assert.equal(summaries.length, 6);
+    assert.equal(summaries.length, 8);
     const codex = summaries.find((s) => s.id === "codex");
     assert.ok(codex);
     assert.equal(codex?.authType, "oauth");

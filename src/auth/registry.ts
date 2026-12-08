@@ -6,6 +6,9 @@ import { OpenRouterAuthProvider } from "./providers/openrouter.js";
 import { LocalAuthProvider } from "./providers/local.js";
 import { OpenCodeAuthProvider } from "./providers/opencode.js";
 import { NvidiaAuthProvider } from "./providers/nvidia.js";
+import { OrcaRouterAuthProvider } from "./providers/orcarouter.js";
+import { BasicApiKeyAuthProvider } from "./providers/basicApiKey.js";
+import { config } from "../config.js";
 
 export class AuthRegistry {
   private providers: Map<string, AuthProvider> = new Map();
@@ -18,6 +21,25 @@ export class AuthRegistry {
     this.register(new OpenRouterAuthProvider());
     this.register(new OpenCodeAuthProvider());
     this.register(new NvidiaAuthProvider());
+    this.register(new OrcaRouterAuthProvider());
+    this.register(new BasicApiKeyAuthProvider({
+      id: "electronhub",
+      name: "Electron Hub",
+      description: "OpenAI-compatible access to Electron Hub's model catalog.",
+      envName: "ELECTRONHUB_API_KEY",
+      keychainService: "electronhub",
+      getConfiguredKey: () => config.electronhub.apiKey,
+      setConfiguredKey: (key) => { config.electronhub.apiKey = key; },
+    }));
+    this.register(new BasicApiKeyAuthProvider({
+      id: "numes",
+      name: "Numes",
+      description: "OpenAI-compatible inference API through the Numes marketplace.",
+      envName: "NUMES_API_KEY",
+      keychainService: "numes",
+      getConfiguredKey: () => config.numes.apiKey,
+      setConfiguredKey: (key) => { config.numes.apiKey = key; },
+    }));
     this.register(new LocalAuthProvider());
   }
 

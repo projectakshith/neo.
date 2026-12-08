@@ -8,12 +8,14 @@ import { GroqAdapter } from "./groq.js";
 import { BazaarLinkAdapter } from "./bazaarlink.js";
 import { OpenCodeAdapter } from "./opencode.js";
 import { NvidiaAdapter } from "./nvidia.js";
+import { OrcaRouterAdapter } from "./orcarouter.js";
+import { electronHubAdapter, numesAdapter, zroAdapter, type NeoCompatibleModel } from "./compatible.js";
 
 type ListedModel = {
   id: string;
   name: string;
   description: string;
-  category: "claude" | "codex" | "antigravity" | "local" | "cloud" | "opencode" | "nvidia";
+  category: "claude" | "codex" | "antigravity" | "local" | "cloud" | "opencode" | "nvidia" | "orcarouter" | "electronhub" | "numes" | "zro";
   providerName: string;
   contextLimit: string;
   costTier: string;
@@ -24,20 +26,34 @@ type ListedModel = {
   supported_reasoning_efforts?: string[];
   object: string;
   owned_by: string;
+  max_tokens?: number;
+  pricing?: Record<string, string | number>;
+  input_modalities?: string[];
+  output_modalities?: string[];
 };
 
 export class Router {
   private adapters: Adapter[];
   private nvidiaAdapter: NvidiaAdapter;
   private liveNvidiaModels: ListedModel[] = [];
+  private orcaRouterAdapter: OrcaRouterAdapter;
+  private liveOrcaRouterModels: ListedModel[] = [];
+  private liveElectronHubModels: NeoCompatibleModel[] = [];
+  private liveNumesModels: NeoCompatibleModel[] = [];
+  private liveZroModels: NeoCompatibleModel[] = [];
 
   constructor() {
     this.nvidiaAdapter = new NvidiaAdapter();
+    this.orcaRouterAdapter = new OrcaRouterAdapter();
     this.adapters = [
       new GroqAdapter(),
       new BazaarLinkAdapter(),
       new OpenCodeAdapter(),
       this.nvidiaAdapter,
+      this.orcaRouterAdapter,
+      electronHubAdapter,
+      numesAdapter,
+      zroAdapter,
       new CodexAdapter(),
       new ClaudeAdapter(),
       new AntigravityAdapter(),
@@ -60,6 +76,27 @@ export class Router {
     const models = await this.nvidiaAdapter.getAvailableModels();
     if (models.length > 0) this.liveNvidiaModels = models;
   }
+
+  public async refreshOrcaRouterModels(): Promise<void> {
+    const models = await this.orcaRouterAdapter.getAvailableModels();
+    if (models.length > 0) this.liveOrcaRouterModels = models;
+  }
+
+  public async refreshElectronHubModels(): Promise<void> {
+    const models = await electronHubAdapter.getAvailableModels();
+    if (models.length > 0) this.liveElectronHubModels = models;
+  }
+
+  public async refreshNumesModels(): Promise<void> {
+    const models = await numesAdapter.getAvailableModels();
+    if (models.length > 0) this.liveNumesModels = models;
+  }
+
+  public async refreshZroModels(): Promise<void> {
+    const models = await zroAdapter.getAvailableModels();
+    if (models.length > 0) this.liveZroModels = models;
+  }
+
 
   public getAvailableModels(): ListedModel[] {
     const staticModels: ListedModel[] = [
@@ -791,6 +828,13 @@ export class Router {
       object: "model",
       owned_by: "nvidia",
     };
-    return [...staticModels, ...(this.liveNvidiaModels.length ? this.liveNvidiaModels : [fallbackNvidiaModel])];
+    return [
+      ...staticModels,
+      ...(this.liveNvidiaModels.length ? this.liveNvidiaModels : [fallbackNvidiaModel]),
+      ...this.liveOrcaRouterModels,
+      ...this.liveElectronHubModels,
+      ...this.liveNumesModels,
+      ...this.liveZroModels,
+    ];
   }
 }

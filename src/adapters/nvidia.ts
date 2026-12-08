@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { NvidiaAuthProvider } from "../auth/providers/nvidia.js";
+import { ApiKeyPool } from "../auth/apiKeyPool.js";
 import type { Adapter, ChatCompletionRequest } from "./types.js";
 
 type NvidiaModel = {
@@ -39,14 +40,13 @@ export class NvidiaAdapter implements Adapter {
       return this.cachedModels;
     }
 
-    const apiKey = NvidiaAuthProvider.getApiKey();
+    const apiKey = ApiKeyPool.keys("nvidia", "NVIDIA_API_KEY", NvidiaAuthProvider.getApiKey())[0];
     if (!apiKey) return this.cachedModels;
-
     try {
-      const response = await fetch(`${config.nvidia.baseUrl.replace(/\/+$/, "")}/models`, {
-        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      const response = await ApiKeyPool.request("nvidia", "NVIDIA_API_KEY", apiKey, (key) => fetch(`${config.nvidia.baseUrl.replace(/\/+$/, "")}/models`, {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
         signal: AbortSignal.timeout(5000),
-      });
+      }));
       if (!response.ok) return this.cachedModels;
 
       const body = await response.json() as { data?: NvidiaModel[] };
@@ -76,24 +76,22 @@ export class NvidiaAdapter implements Adapter {
   }
 
   private async request(req: ChatCompletionRequest, stream: boolean, signal?: AbortSignal): Promise<Response> {
-    const apiKey = NvidiaAuthProvider.nextApiKey();
-    if (!apiKey) throw new Error("Missing NVIDIA API key. Run `neo login nvidia` or set NVIDIA_API_KEY.");
-
     const model = req.model.slice("nim/".length);
     if (!model) throw new Error("NIM model name is missing after the nim/ prefix.");
 
     /* prompt_cache_key is Neo-side metadata and is not part of the NIM request. */
     const { prompt_cache_key: _promptCacheKey, ...upstreamRequest } = req;
-    return fetch(`${config.nvidia.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        Accept: stream ? "text/event-stream" : "application/json",
-      },
-      body: JSON.stringify({ ...upstreamRequest, model, stream }),
-      signal,
-    });
+    return ApiKeyPool.request("nvidia", "NVIDIA_API_KEY", NvidiaAuthProvider.getApiKey(), (apiKey) =>
+      fetch(`${config.nvidia.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: stream ? "text/event-stream" : "application/json",
+        },
+        body: JSON.stringify({ ...upstreamRequest, model, stream }),
+        signal,
+      }));
   }
 
   public async handleStream(req: ChatCompletionRequest, onChunk: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
